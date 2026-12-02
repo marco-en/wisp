@@ -1,0 +1,122 @@
+// Message format: one signed, append-only log per author (see docs/DESIGN.md §4).
+//
+//   { author, seq, prev, ts, type, body, sig }
+//
+// sig = Ed25519 over canonicalize({ author, seq, prev, ts, type, body })
+// id  = base64url(SHA-256(canonicalize(full signed message)))
+
+import { canonicalize, utf8, isB64url } from './encoding.js';
+import { sign, verify, hashB64url, PUBLIC_KEY_LENGTH, SIGNATURE_LENGTH, HASH_LENGTH, MAX_RECIPIENTS } from './crypto.js';
+
+export const MAX_MESSAGE_BYTES = 16 * 1024;
+export const MAX_SEQ = 2 ** 31 - 1;
+
+export const LIMITS = Object.freeze({
+  nameLength: 64,
+  bioLength: 500,
+  postLength: 4000,
+  sealedCiphertextLength: 12000, // base64url chars
+});
+
+const MESSAGE_FIELDS = ['author', 'body', 'prev', 'seq', 'sig', 'ts', 'type'];
+
+const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** obj is a plain object whose keys are all of `required` plus any of `optional`. */
+function hasExactKeys(obj, required, optional = []) {
+  if (!isPlainObject(obj)) return false;
+  return required.every((k) => hasOwn(obj, k)) && Object.keys(obj).every((k) => required.includes(k) || optional.includes(k));
+}
+
+const isText = (v, max) => typeof v === 'string' && v.length <= max && v.trim().length > 0;
+
+export const isAuthorId = (v) => isB64url(v, PUBLIC_KEY_LENGTH);
+export const isMessageId = (v) => isB64url(v, HASH_LENGTH);
+
+// AES-GCM nonce: 12 bytes -> 16 chars. Wrapped content key: 32 + 16 tag bytes -> 64 chars.
+const isSealedBox = (b) =>
+  hasExactKeys(b, ['iv', 'ct', 'keys']) &&
+  isB64url(b.iv, 16) &&
+  isB64url(b.ct) &&
+  b.ct.length >= 22 &&
+  b.ct.length <= LIMITS.sealedCiphertextLength &&
+  Array.isArray(b.keys) &&
+  b.keys.length >= 1 &&
+  b.keys.length <= MAX_RECIPIENTS &&
+  b.keys.every((k) => hasExactKeys(k, ['epk', 'iv', 'wk']) && isB64url(k.epk, PUBLIC_KEY_LENGTH) && isB64url(k.iv, 16) && isB64url(k.wk, 64));
+
+const BODY_VALIDATORS = {
+  profile: (b) =>
+    hasExactKeys(b, ['name', 'enc'], ['bio']) &&
+    isText(b.name, LIMITS.nameLength) &&
+    (b.bio === undefined || (typeof b.bio === 'string' && b.bio.length <= LIMITS.bioLength)) &&
+    isAuthorId(b.enc), // an X25519 public key has the same encoding as an author id
+  post: (b) => hasExactKeys(b, ['text']) && isText(b.text, LIMITS.postLength),
+  follow: (b) => hasExactKeys(b, ['target', 'following']) && isAuthorId(b.target) && typeof b.following === 'boolean',
+  like: (b) => hasExactKeys(b, ['target', 'value']) && isMessageId(b.target) && typeof b.value === 'boolean',
+  dm: isSealedBox,
+};
+
+export const MESSAGE_TYPES = Object.freeze(Object.keys(BODY_VALIDATORS));
+
+export function isValidBody(type, body) {
+  return hasOwn(BODY_VALIDATORS, type) && BODY_VALIDATORS[type](body);
+}
+
+/** Structural checks only (no signature). Returns a reason string, or null if OK. */
+function structuralError(msg) {
+  if (!hasExactKeys(msg, MESSAGE_FIELDS)) return 'unexpected or missing fields';
+  if (!isAuthorId(msg.author)) return 'bad author';
+  if (!Number.isInteger(msg.seq) || msg.seq < 1 || msg.seq > MAX_SEQ) return 'bad seq';
+  if (msg.seq === 1 ? msg.prev !== null : !isMessageId(msg.prev)) return 'bad prev';
+  if (!Number.isSafeInteger(msg.ts) || msg.ts < 0) return 'bad ts';
+  if (!isB64url(msg.sig, SIGNATURE_LENGTH)) return 'bad sig encoding';
+  if (!isValidBody(msg.type, msg.body)) return `bad ${String(msg.type).slice(0, 20)} body`;
+  return null;
+}
+
+const unsignedPart = ({ author, seq, prev, ts, type, body }) => ({ author, seq, prev, ts, type, body });
+
+export const messageId = (msg) => hashB64url(utf8(canonicalize(msg)));
+
+/**
+ * Create and sign the next message of `identity`'s log.
+ * `latest` is { seq, id } of the author's last message, or null for the first.
+ */
+export async function createMessage(identity, latest, type, body, { ts = Date.now() } = {}) {
+  if (!isValidBody(type, body)) throw new TypeError(`invalid ${type} body`);
+  const unsigned = {
+    author: identity.id,
+    seq: latest ? latest.seq + 1 : 1,
+    prev: latest ? latest.id : null,
+    ts,
+    type,
+    body,
+  };
+  const msg = { ...unsigned, sig: await sign(identity.signingKey, utf8(canonicalize(unsigned))) };
+  const encoded = utf8(canonicalize(msg));
+  if (encoded.length > MAX_MESSAGE_BYTES) throw new RangeError('message too large');
+  return { id: await hashB64url(encoded), msg };
+}
+
+/**
+ * Fully validate a message received from anyone: structure, size, signature.
+ * Does not check its place in the log; the store does that.
+ * Returns { ok: true, id } or { ok: false, reason }.
+ */
+export async function verifyMessage(msg) {
+  const error = structuralError(msg);
+  if (error) return { ok: false, reason: error };
+  let encoded;
+  try {
+    encoded = utf8(canonicalize(msg));
+  } catch {
+    return { ok: false, reason: 'not canonicalizable' };
+  }
+  if (encoded.length > MAX_MESSAGE_BYTES) return { ok: false, reason: 'too large' };
+  if (!(await verify(msg.author, msg.sig, utf8(canonicalize(unsignedPart(msg)))))) {
+    return { ok: false, reason: 'bad signature' };
+  }
+  return { ok: true, id: await hashB64url(encoded) };
+}

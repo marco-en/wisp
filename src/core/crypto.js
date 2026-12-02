@@ -1,0 +1,209 @@
+// WebCrypto wrappers: Ed25519 signatures, X25519 sealed boxes, password encryption.
+// All keys and binary values cross module boundaries as base64url strings.
+
+import { b64url, fromB64url, utf8, concatBytes, randomBytes, isB64url } from './encoding.js';
+
+const subtle = globalThis.crypto.subtle;
+const ED25519 = { name: 'Ed25519' };
+const X25519 = { name: 'X25519' };
+
+export const PUBLIC_KEY_LENGTH = 43; // 32 bytes as base64url
+export const SIGNATURE_LENGTH = 86; // 64 bytes as base64url
+export const HASH_LENGTH = 43; // SHA-256 as base64url
+export const MAX_RECIPIENTS = 8;
+
+/** True if this runtime supports Ed25519 and X25519 in WebCrypto. */
+export async function isSupported() {
+  try {
+    await subtle.generateKey(ED25519, false, ['sign', 'verify']);
+    await subtle.generateKey(X25519, false, ['deriveBits']);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- keys
+
+// Keys are extractable so the identity can be backed up (milestone 4).
+export const generateSigningKeyPair = () => subtle.generateKey(ED25519, true, ['sign', 'verify']);
+export const generateEncryptionKeyPair = () => subtle.generateKey(X25519, true, ['deriveBits']);
+
+export async function exportPublicKey(key) {
+  return b64url(await subtle.exportKey('raw', key));
+}
+
+// ---------------------------------------------------------------- hashing
+
+export async function sha256(bytes) {
+  return new Uint8Array(await subtle.digest('SHA-256', bytes));
+}
+
+export async function hashB64url(bytes) {
+  return b64url(await sha256(bytes));
+}
+
+// ---------------------------------------------------------------- signatures
+
+export async function sign(privateKey, bytes) {
+  return b64url(await subtle.sign(ED25519, privateKey, bytes));
+}
+
+// Importing a public key costs more than verifying, and the same authors
+// recur constantly during sync, so imported keys are cached.
+const verifyKeyCache = new Map();
+const VERIFY_KEY_CACHE_MAX = 2000;
+
+async function importVerifyKey(publicKey) {
+  let key = verifyKeyCache.get(publicKey);
+  if (!key) {
+    key = await subtle.importKey('raw', fromB64url(publicKey), ED25519, false, ['verify']);
+    if (verifyKeyCache.size >= VERIFY_KEY_CACHE_MAX) {
+      verifyKeyCache.delete(verifyKeyCache.keys().next().value);
+    }
+    verifyKeyCache.set(publicKey, key);
+  }
+  return key;
+}
+
+/** Never throws: malformed keys or signatures verify as false. */
+export async function verify(publicKey, signature, bytes) {
+  if (!isB64url(publicKey, PUBLIC_KEY_LENGTH) || !isB64url(signature, SIGNATURE_LENGTH)) return false;
+  try {
+    return await subtle.verify(ED25519, await importVerifyKey(publicKey), fromB64url(signature), bytes);
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- sealed boxes
+//
+// Multi-recipient encryption with hidden recipients:
+//   - a random content key encrypts the payload with AES-256-GCM;
+//   - for each recipient, an ephemeral X25519 key agreement + HKDF-SHA256
+//     derives a key that wraps the content key (AES-256-GCM);
+//   - entries carry no recipient ids and are shuffled; recipients find their
+//     entry by trial decryption.
+//
+// Box: { iv, ct, keys: [{ epk, iv, wk }] }, all base64url.
+
+const SEAL_INFO = utf8('p2p-social/v1/seal');
+
+async function deriveWrappingKey(sharedSecret, ephemeralPublicRaw, recipientPublicRaw) {
+  const ikm = await subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveKey']);
+  return subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: concatBytes(ephemeralPublicRaw, recipientPublicRaw), info: SEAL_INFO },
+    ikm,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+function shuffle(items) {
+  for (let i = items.length - 1; i > 0; i--) {
+    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+/**
+ * Encrypt `plaintext` (Uint8Array) for X25519 public keys (base64url).
+ * Include the sender's own key to let them read what they sent.
+ */
+export async function seal(recipientPublicKeys, plaintext) {
+  const recipients = [...new Set(recipientPublicKeys)];
+  if (recipients.length < 1 || recipients.length > MAX_RECIPIENTS) {
+    throw new RangeError(`a sealed box needs 1 to ${MAX_RECIPIENTS} recipients`);
+  }
+  const contentKeyRaw = randomBytes(32);
+  const contentKey = await subtle.importKey('raw', contentKeyRaw, 'AES-GCM', false, ['encrypt']);
+  const iv = randomBytes(12);
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, contentKey, plaintext);
+
+  const keys = [];
+  for (const recipient of recipients) {
+    const recipientRaw = fromB64url(recipient);
+    const recipientKey = await subtle.importKey('raw', recipientRaw, X25519, false, []);
+    const ephemeral = await subtle.generateKey(X25519, true, ['deriveBits']);
+    const ephemeralRaw = new Uint8Array(await subtle.exportKey('raw', ephemeral.publicKey));
+    const shared = await subtle.deriveBits({ name: 'X25519', public: recipientKey }, ephemeral.privateKey, 256);
+    const wrappingKey = await deriveWrappingKey(shared, ephemeralRaw, recipientRaw);
+    const wrapIv = randomBytes(12);
+    const wk = await subtle.encrypt({ name: 'AES-GCM', iv: wrapIv }, wrappingKey, contentKeyRaw);
+    keys.push({ epk: b64url(ephemeralRaw), iv: b64url(wrapIv), wk: b64url(wk) });
+  }
+  return { iv: b64url(iv), ct: b64url(ct), keys: shuffle(keys) };
+}
+
+/**
+ * Try to open a sealed box with our X25519 private key.
+ * Returns the plaintext (Uint8Array), or null if it isn't addressed to us.
+ */
+export async function open(privateKey, publicKey, box) {
+  if (!Array.isArray(box?.keys)) return null;
+  const ownRaw = fromB64url(publicKey);
+  for (const entry of box.keys) {
+    let contentKeyRaw;
+    try {
+      const ephemeralRaw = fromB64url(entry.epk);
+      const ephemeralKey = await subtle.importKey('raw', ephemeralRaw, X25519, false, []);
+      const shared = await subtle.deriveBits({ name: 'X25519', public: ephemeralKey }, privateKey, 256);
+      const wrappingKey = await deriveWrappingKey(shared, ephemeralRaw, ownRaw);
+      contentKeyRaw = await subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(entry.iv) }, wrappingKey, fromB64url(entry.wk));
+    } catch {
+      continue; // not our entry
+    }
+    // Our entry unwrapped. A payload that fails now is corrupt: stop trying.
+    try {
+      const contentKey = await subtle.importKey('raw', contentKeyRaw, 'AES-GCM', false, ['decrypt']);
+      return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(box.iv) }, contentKey, fromB64url(box.ct)));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- password encryption
+
+export const PBKDF2_ITERATIONS = 600_000;
+const PBKDF2_MAX_ITERATIONS = 10_000_000;
+
+async function passwordKey(password, salt, iterations) {
+  const base = await subtle.importKey('raw', utf8(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  return subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+export async function encryptWithPassword(password, plaintext, iterations = PBKDF2_ITERATIONS) {
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const key = await passwordKey(password, salt, iterations);
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+  return { kdf: 'PBKDF2-SHA256', iterations, salt: b64url(salt), iv: b64url(iv), ct: b64url(ct) };
+}
+
+/** Throws if the password is wrong or the box was tampered with. */
+export async function decryptWithPassword(password, box) {
+  if (
+    box?.kdf !== 'PBKDF2-SHA256' ||
+    !Number.isSafeInteger(box.iterations) ||
+    box.iterations < 1 ||
+    box.iterations > PBKDF2_MAX_ITERATIONS
+  ) {
+    throw new Error('unsupported or malformed encrypted data');
+  }
+  const key = await passwordKey(password, fromB64url(box.salt), box.iterations);
+  try {
+    return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(box.iv) }, key, fromB64url(box.ct)));
+  } catch {
+    throw new Error('wrong password or corrupted data');
+  }
+}

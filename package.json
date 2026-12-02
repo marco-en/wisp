@@ -1,0 +1,15 @@
+{
+  "name": "p2p-social",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Serverless peer-to-peer social network in the browser: WebRTC, IndexedDB, WebCrypto.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node scripts/serve.js",
+    "test": "node --test \"test/*.test.js\"",
+    "test:browser": "node scripts/test-browser.js"
+  }
+}
