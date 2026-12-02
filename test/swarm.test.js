@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { until, sleep, connPair, createNode, link, sameClock, FakeConn } from './helpers.js';
+import { PROTOCOL_VERSION } from '../src/net/swarm.js';
+import { createIdentity } from '../src/core/identity.js';
+import { createMessage } from '../src/core/feed.js';
+
+const post = (node, text) => node.store.publish(node.identity, 'post', { text });
+
+async function postMany(node, n, text = 'post') {
+  for (let i = 0; i < n; i++) await post(node, `${text} ${i}`);
+}
+
+/** A raw connection into a node's swarm, driven by the test. */
+async function probe(node, { author, all = false, have = {} } = {}) {
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+  const id = author ?? (await createIdentity()).id;
+  const send = (frame) => mine.send(JSON.stringify(frame));
+  send({ t: 'hello', v: PROTOCOL_VERSION, author: id, all, have });
+  // received(t): frames of type t the node sent to us
+  return { conn: mine, id, send, received: (t) => theirs.sent.filter((f) => f.t === t) };
+}
+
+test('two nodes exchange their logs on connect', async () => {
+  const [a, b] = await Promise.all([createNode(), createNode()]);
+  await postMany(a, 3, 'a');
+  await postMany(b, 2, 'b');
+  link(a, b);
+  await until(() => sameClock(a, b) && a.store.size === 5, { message: 'sync' });
+  assert.equal(b.store.latest(a.identity.id).seq, 3);
+  assert.equal(a.store.latest(b.identity.id).seq, 2);
+});
+
+test('messages published after connecting are pushed live', async () => {
+  const [a, b] = await Promise.all([createNode(), createNode()]);
+  link(a, b);
+  await until(() => a.swarm.peers()[0]?.remote === b.identity.id, { message: 'hello' });
+  const entry = await post(a, 'live');
+  await until(() => b.store.get(entry.id), { message: 'live push' });
+});
+
+test('messages hop across intermediate peers', async () => {
+  const [a, b, c] = await Promise.all([createNode(), createNode(), createNode()]);
+  await postMany(a, 2, 'before');
+  link(a, b);
+  link(b, c);
+  await until(() => c.store.latest(a.identity.id)?.seq === 2, { message: 'initial sync via b' });
+
+  const entry = await post(a, 'after');
+  await until(() => c.store.get(entry.id), { message: 'live hop via b' });
+  const back = await post(c, 'reply');
+  await until(() => a.store.get(back.id), { message: 'hop back to a' });
+});
+
+test('a gap triggers a want and is repaired', async () => {
+  const author = await createNode();
+  await postMany(author, 5);
+  const node = await createNode();
+  const p = await probe(node);
+  await until(() => node.swarm.peers()[0]?.remote === p.id, { message: 'hello' });
+
+  // Deliver only seq 5: the node has nothing of this author yet.
+  p.send({ t: 'msgs', msgs: [author.store.entries(author.identity.id, 4)[0].msg] });
+  await until(() => p.received('want').length === 1, { message: 'want' });
+  assert.deepEqual(p.received('want')[0].have, { [author.identity.id]: 0 });
+
+  // Answer the want: the whole log now fits.
+  p.send({ t: 'msgs', msgs: author.store.entries(author.identity.id).map((e) => e.msg) });
+  await until(() => node.store.latest(author.identity.id)?.seq === 5, { message: 'repair' });
+});
+
+test('repeated gaps for the same position are throttled', async () => {
+  const author = await createNode();
+  await postMany(author, 5);
+  const node = await createNode();
+  const p = await probe(node);
+  await until(() => node.swarm.size === 1 && node.swarm.peers()[0].remote, { message: 'hello' });
+  const [m4, m5] = author.store.entries(author.identity.id, 3).map((e) => e.msg);
+  p.send({ t: 'msgs', msgs: [m4] });
+  p.send({ t: 'msgs', msgs: [m5] });
+  p.send({ t: 'msgs', msgs: [m4, m5] });
+  await sleep(50);
+  assert.equal(p.received('want').length, 1);
+});
+
+test('answers want frames with what follows', async () => {
+  const node = await createNode();
+  await postMany(node, 4);
+  const p = await probe(node, { have: { [node.identity.id]: 4 } });
+  await sleep(20);
+  const before = p.received('msgs').length;
+  p.send({ t: 'want', have: { [node.identity.id]: 2 } });
+  await until(() => p.received('msgs').length > before, { message: 'msgs reply' });
+  assert.deepEqual(p.received('msgs').at(-1).msgs.map((m) => m.seq), [3, 4]);
+});
+
+test('hello with all=false gets only the listed logs', async () => {
+  const [a, other] = await Promise.all([createNode(), createNode()]);
+  await postMany(a, 2);
+  await postMany(other, 2);
+  link(a, other);
+  await until(() => sameClock(a, other));
+
+  const p = await probe(a, { all: false, have: { [other.identity.id]: 1 } });
+  await until(() => p.received('msgs').length > 0, { message: 'msgs' });
+  await sleep(20);
+  const sent = p.received('msgs').flatMap((f) => f.msgs);
+  assert.deepEqual(sent.map((m) => [m.author, m.seq]), [[other.identity.id, 2]]);
+});
+
+test('invalid messages are not stored or forwarded, and are reported', async () => {
+  const [node, witness] = await Promise.all([createNode(), createNode()]);
+  link(node, witness);
+  const rejected = [];
+  node.swarm.on('rejected', (r) => rejected.push(r));
+  const p = await probe(node);
+  await until(() => node.swarm.peers().every((x) => x.remote), { message: 'hellos' });
+
+  const author = await createIdentity();
+  const { msg } = await createMessage(author, null, 'post', { text: 'real' });
+  p.send({ t: 'msgs', msgs: [{ ...msg, body: { text: 'forged' } }] });
+  await until(() => rejected.length === 1, { message: 'rejection' });
+  assert.equal(rejected[0].status, 'invalid');
+  assert.equal(rejected[0].remote, p.id);
+  await sleep(20);
+  assert.equal(node.store.size, 0);
+  assert.equal(witness.store.size, 0);
+});
+
+test('large syncs are split into bounded frames', async () => {
+  const [a, b] = await Promise.all([createNode(), createNode()]);
+  await postMany(a, 60, 'x'.repeat(3000));
+  const [ca] = link(a, b);
+  await until(() => b.store.size === 60, { message: 'sync', timeout: 5000 });
+  const frames = ca.sent.filter((f) => f.t === 'msgs');
+  assert.ok(frames.length >= 3, `expected several frames, got ${frames.length}`);
+  for (const f of frames) assert.ok(JSON.stringify(f).length < 80 * 1024);
+});
+
+test('duplicate connections between two identities collapse to the same one', async () => {
+  const [a, b] = await Promise.all([createNode(), createNode()]);
+  const [a1, b1] = link(a, b); // a initiated
+  const [b2, a2] = link(b, a); // b initiated
+  await until(() => a.swarm.size === 1 && b.swarm.size === 1, { message: 'dedupe' });
+  // The survivor is the connection initiated by the smaller id, on both sides.
+  const aInitiated = a.identity.id < b.identity.id;
+  assert.equal(a1.closed, !aInitiated);
+  assert.equal(b1.closed, !aInitiated);
+  assert.equal(b2.closed, aInitiated);
+  assert.equal(a2.closed, aInitiated);
+});
+
+test('connections to ourselves, wrong versions, junk and silence are closed', async () => {
+  const node = await createNode({ helloTimeout: 50 });
+  const self = await probe(node, { author: node.identity.id });
+  await until(() => self.conn.closed, { message: 'self close' });
+
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+  mine.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION + 1, author: (await createIdentity()).id, have: {} }));
+  await until(() => mine.closed, { message: 'version close' });
+
+  const [silent, silentTheirs] = connPair();
+  node.swarm.add(silentTheirs);
+  silent.send('not json');
+  silent.send(JSON.stringify(null));
+  silent.send(JSON.stringify({ t: 'msgs', msgs: [] })); // before hello: ignored
+  await until(() => silent.closed, { message: 'hello timeout' });
+  assert.equal(node.swarm.size, 0);
+});
+
+test('peers() and the peers event track connections', async () => {
+  const [a, b] = await Promise.all([createNode(), createNode()]);
+  let events = 0;
+  a.swarm.on('peers', () => events++);
+  const [ca] = link(a, b);
+  ca.source = 'manual';
+  await until(() => a.swarm.peers()[0]?.remote === b.identity.id, { message: 'hello' });
+  assert.equal(a.swarm.peers()[0].source, 'manual');
+  assert.equal(a.swarm.peers()[0].initiator, true);
+  ca.close();
+  await until(() => a.swarm.size === 0 && b.swarm.size === 0, { message: 'close' });
+  assert.ok(events >= 3); // add, hello, close
+});
+
+test('a closed swarm stops forwarding local messages', async () => {
+  const [a, b] = await Promise.all([createNode(), createNode()]);
+  link(a, b);
+  await until(() => a.swarm.peers()[0]?.remote, { message: 'hello' });
+  a.swarm.close();
+  await until(() => b.swarm.size === 0);
+  await post(a, 'after close');
+  await sleep(20);
+  assert.equal(b.store.size, 0);
+});
+
+test('FakeConn sanity: delivery is asynchronous and close propagates', async () => {
+  const c = new FakeConn(true);
+  assert.equal(c.closed, false);
+  const [x, y] = connPair();
+  let got = null;
+  y.on('message', (d) => (got = d));
+  x.send('"hi"');
+  assert.equal(got, null);
+  await until(() => got === '"hi"');
+  x.close();
+  assert.equal(y.closed, true);
+});

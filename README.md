@@ -8,8 +8,10 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Status
 
-Milestone 1 (core) is done: encoding, crypto, the signed message format, identity,
-and the store. There is no UI or networking yet.
+Milestones 1 (core) and 2 (networking) are done: signed logs, storage, WebRTC
+connections, gossip replication, and signaling between tabs or by invite code.
+There is no UI yet, and no internet-wide discovery (WebTorrent trackers come in
+milestone 3).
 
 | Module | Purpose |
 |--------|---------|
@@ -20,6 +22,11 @@ and the store. There is no UI or networking yet.
 | [src/core/store.js](src/core/store.js) | Append-only logs with serialized writes; `publish`, `ingest`, `clock`, `entries` |
 | [src/core/idb-backend.js](src/core/idb-backend.js) | IndexedDB persistence (browser) |
 | [src/core/memory-backend.js](src/core/memory-backend.js) | In-memory persistence (tests) |
+| [src/net/peer.js](src/net/peer.js) | One WebRTC connection: negotiated data channel, non-trickle ICE, send queue with backpressure |
+| [src/net/swarm.js](src/net/swarm.js) | Gossip: `hello`/`want`/`msgs` frames, catch-up, live forwarding, gap repair, duplicate-connection resolution |
+| [src/net/local-signaling.js](src/net/local-signaling.js) | Discovery between tabs of one browser (BroadcastChannel) |
+| [src/net/manual-signaling.js](src/net/manual-signaling.js) | Invite codes: compressed session descriptions to copy/paste |
+| [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; invite flow |
 
 ## Requirements
 
@@ -31,7 +38,7 @@ and the store. There is no UI or networking yet.
 
 ```sh
 npm test               # Node unit tests
-npm run test:browser   # IndexedDB tests in headless Chrome (set CHROME_PATH if needed)
+npm run test:browser   # IndexedDB, WebRTC and tab tests in headless Chrome (set CHROME_PATH if needed)
 npm start              # static server on http://localhost:8080
 ```
 

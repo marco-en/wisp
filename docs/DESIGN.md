@@ -178,7 +178,7 @@ Mitigations:
 ## 7. Replication (gossip)
 
 - One ordered, reliable data channel per peer; JSON frames.
-- `hello { author, have: {authorId: latestSeq} }`. `have` covers only the sender's replication set, which tells the other side what to push.
+- `hello { v, author, all, have: {authorId: latestSeq} }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection.
 - Each side sends what the other lacks for authors in the other's set, in ~64 KB batches with backpressure (`bufferedAmountLowThreshold`).
 - New messages are forwarded to all other connected peers; duplicates (already stored) are not forwarded, which ends flooding loops.
 - Gaps: on receiving seq 10 while holding 5, send `want { have: {author: 5} }` (throttled per peer and author).
