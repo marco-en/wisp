@@ -22,12 +22,12 @@ async function connectPeers() {
   return [a, b];
 }
 
-async function createNode(namespace) {
+async function createNode(namespace, options = {}) {
   const identity = await createIdentity();
   const store = new Store(new MemoryBackend());
   await store.open();
   const swarm = new Swarm(store, identity);
-  const network = new Network({ swarm, iceServers: ICE, namespace });
+  const network = new Network({ swarm, iceServers: ICE, namespace, ...options });
   return { identity, store, swarm, network };
 }
 
@@ -133,6 +133,47 @@ test('Network: tabs discover each other over BroadcastChannel and sync', async (
     assertEqual(nodes[1].swarm.peers()[0].source, 'local', 'source label');
   } finally {
     shutdown(...nodes);
+  }
+});
+
+// The runner passes ?tracker=ws://127.0.0.1:<port> (a mock WebTorrent tracker).
+const trackerUrl = new URLSearchParams(location.search).get('tracker');
+
+test('Network: two nodes find each other through a tracker and sync', async () => {
+  if (!trackerUrl) throw new Error('no ?tracker= given (run with npm run test:browser)');
+  const namespace = `test-${randomId(8)}`;
+  const options = { trackers: [trackerUrl], trackerOptions: { minAnnounceInterval: 500 } };
+  const nodes = await Promise.all([createNode(namespace, options), createNode(namespace, options)]);
+  try {
+    for (const node of nodes) node.network.enableInternet();
+    await until(() => nodes.every((n) => n.network.trackerStatus()[0].state === 'open'), { message: 'tracker connected' });
+    await until(() => nodes.every((n) => n.swarm.peers().some((p) => p.remote && p.source === 'internet')), {
+      message: 'connected via tracker',
+      timeout: 15_000,
+    });
+    const post = await nodes[0].store.publish(nodes[0].identity, 'post', { text: 'via tracker' });
+    await until(() => nodes[1].store.get(post.id), { message: 'sync over tracker connection' });
+    assertEqual(nodes[0].swarm.size, 1, 'exactly one connection (no glare duplicates)');
+
+    nodes[0].network.disableInternet();
+    assertEqual(nodes[0].network.internetEnabled, false, 'internet disabled');
+    assertEqual(nodes[0].network.trackerStatus()[0].state, 'off', 'tracker status off');
+    assertEqual(nodes[0].swarm.size, 1, 'existing connection kept');
+  } finally {
+    shutdown(...nodes);
+  }
+});
+
+test('Network: an unreachable tracker reports a closed state and retries', async () => {
+  const namespace = `test-${randomId(8)}`;
+  const node = await createNode(namespace, { trackers: ['ws://127.0.0.1:9'] });
+  try {
+    node.network.enableInternet();
+    assertEqual(node.network.trackerStatus()[0].state, 'connecting', 'state right after enabling');
+    await until(() => node.network.trackerStatus()[0].state === 'closed', { message: 'closed state' });
+    assert(node.network.trackerStatus()[0].error, 'an error is reported');
+  } finally {
+    shutdown(node);
   }
 });
 

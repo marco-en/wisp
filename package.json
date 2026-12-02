@@ -10,6 +10,8 @@
   "scripts": {
     "start": "node scripts/serve.js",
     "test": "node --test \"test/*.test.js\"",
-    "test:browser": "node scripts/test-browser.js"
+    "test:browser": "node scripts/test-browser.js",
+    "test:live": "node scripts/test-live.js",
+    "tracker": "node scripts/lib/mock-tracker.js"
   }
 }

@@ -4,6 +4,10 @@
 // Writes are serialized through one queue so a log never gets two messages
 // with the same seq (which would fork it).
 //
+// Entries are { id, msg, receivedAt }. receivedAt is local (unsigned): when this
+// store first saw the message. Views cap the author-claimed ts with it, so a
+// future-dated message can't pin itself to the top of a feed.
+//
 // Events:
 //   'message' (entry, { local })  a message was appended; local = published here
 
@@ -79,7 +83,7 @@ export class Store extends Emitter {
   /** Create, sign and append a message to `identity`'s own log. */
   publish(identity, type, body, options) {
     return this.#serial(async () => {
-      const entry = await createMessage(identity, this.latest(identity.id), type, body, options);
+      const entry = { ...(await createMessage(identity, this.latest(identity.id), type, body, options)), receivedAt: Date.now() };
       await this.#backend.putMessage(entry);
       this.#index(entry);
       this.emit('message', entry, { local: true });
@@ -126,7 +130,7 @@ export class Store extends Emitter {
     const prev = feed.length ? feed[feed.length - 1].id : null;
     if (msg.prev !== prev) return { status: 'conflict', author };
 
-    const entry = { id: result.id, msg };
+    const entry = { id: result.id, msg, receivedAt: Date.now() };
     await this.#backend.putMessage(entry);
     this.#index(entry);
     this.emit('message', entry, { local: false });

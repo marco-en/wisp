@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      Scripts and styles only from this origin; no inline code; network access
+      limited to WebSocket trackers (plus local ones for development and tests).
+      WebRTC connections are not governed by CSP.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <title>p2p·social</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="css/style.css" />
+    <script type="module" src="src/main.js"></script>
+  </head>
+  <body>
+    <div id="app"><p class="loading">Starting…</p></div>
+    <noscript><p class="loading">p2p·social runs entirely in your browser and needs JavaScript.</p></noscript>
+  </body>
+</html>

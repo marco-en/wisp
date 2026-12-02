@@ -67,7 +67,7 @@ Modelled on Secure Scuttlebutt.
 | author  | Ed25519 public key |
 | seq     | 1, 2, 3 … contiguous |
 | prev    | id of the previous message (`null` when seq = 1) |
-| ts      | author-claimed time; used for sorting only, never trusted |
+| ts      | author-claimed time; used for sorting only, never trusted. Feeds sort by `min(ts, receivedAt)`, where `receivedAt` is the local time this device first stored the message, so a future-dated post can't stay on top |
 | type    | message type (below) |
 | body    | type-specific content |
 | sig     | Ed25519 signature over the canonical JSON of all other fields |
@@ -114,7 +114,9 @@ which mechanism produced a connection.
 
 - **Non-trickle ICE**: wait for ICE gathering to finish so each side sends a single offer/answer.
 - **STUN**: public servers (Google, Cloudflare). **No TURN by default**: peers behind symmetric NAT (~10–20%) may fail to connect directly, but still receive data via multi-hop gossip. TURN can be configured.
-- **Tracker protocol notes**: one WebSocket per tracker carries announces for many info-hashes. Info-hash = first 20 hex chars of `SHA-1(topic string)`. Peer id = 20 random characters, shared across trackers and topics so one remote peer is never connected twice.
+- **Tracker protocol notes**: one WebSocket per tracker carries announces for many info-hashes. Info-hash = first 20 hex chars of `SHA-1(namespace + "/" + topic)`. Peer id = 20 random characters, shared across trackers and topics so one remote peer is never connected twice.
+- **No glare**: for any pair of peers, the one with the smaller tracker peer id initiates. A peer answers only offers from smaller ids and accepts only answers from larger ids; offers that reach a smaller peer go unanswered and expire with the connect timeout. So two peers never dial each other at once.
+- **Announce cadence**: every 30 s while we have no connection; afterwards the tracker's `interval`, clamped to 30–120 s. 3 offers per announce while under the connection limit, none at the limit.
 
 ## 6. Per-author rooms
 

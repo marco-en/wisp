@@ -1,0 +1,157 @@
+// Drive headless Chrome over the DevTools protocol, with no dependencies.
+
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+].filter(Boolean);
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function findChrome() {
+  const found = CHROME_CANDIDATES.find((p) => existsSync(p));
+  if (!found) throw new Error('Chrome not found; set CHROME_PATH');
+  return found;
+}
+
+function waitForDevTools(chrome) {
+  return new Promise((resolve, reject) => {
+    let stderr = '';
+    const timer = setTimeout(() => reject(new Error('Chrome did not start')), 15_000);
+    chrome.stderr.on('data', (chunk) => {
+      stderr += chunk;
+      const match = stderr.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    });
+    chrome.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited (${code}): ${stderr.slice(-500)}`));
+    });
+  });
+}
+
+function connect(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  let nextId = 1;
+  const pending = new Map();
+  const listeners = [];
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+    } else if (msg.method) {
+      for (const fn of listeners) fn(msg);
+    }
+  };
+  const ready = new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('DevTools connection failed'));
+  });
+  return {
+    ready,
+    onEvent: (fn) => listeners.push(fn),
+    send(method, params = {}) {
+      const id = nextId++;
+      ws.send(JSON.stringify({ id, method, params }));
+      return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+    },
+    close: () => ws.close(),
+  };
+}
+
+/** Launch a headless Chrome with a fresh, temporary profile. */
+export async function launchChrome({ args = [] } = {}) {
+  const profileDir = await mkdtemp(path.join(os.tmpdir(), 'p2p-social-chrome-'));
+  const chrome = spawn(
+    findChrome(),
+    ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', ...args, 'about:blank'],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  const exited = new Promise((resolve) => chrome.once('exit', resolve));
+  const devtools = await waitForDevTools(chrome);
+  const port = new URL(devtools).port;
+  const pages = [];
+
+  async function openPage(url, { width = 1100, height = 900 } = {}) {
+    const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+    const cdp = connect(target.webSocketDebuggerUrl);
+    await cdp.ready;
+    const errors = [];
+    cdp.onEvent((msg) => {
+      if (msg.method === 'Runtime.exceptionThrown') {
+        errors.push(msg.params.exceptionDetails.exception?.description ?? msg.params.exceptionDetails.text);
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        errors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '));
+      }
+    });
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.enable');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    const loaded = new Promise((resolve) => cdp.onEvent((msg) => msg.method === 'Page.loadEventFired' && resolve()));
+    await cdp.send('Page.navigate', { url });
+    await Promise.race([loaded, sleep(15_000)]);
+
+    const page = {
+      errors,
+      async evaluate(expression) {
+        const result = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+        if (result.exceptionDetails) {
+          throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+        }
+        return result.result.value;
+      },
+      /** Poll a JS expression until it is truthy; returns its value. */
+      async waitFor(expression, { timeout = 15_000, message = expression } = {}) {
+        const deadline = Date.now() + timeout;
+        let last;
+        while (Date.now() < deadline) {
+          try {
+            last = await page.evaluate(expression);
+            if (last) return last;
+          } catch (err) {
+            last = err.message;
+          }
+          await sleep(100);
+        }
+        throw new Error(`timed out waiting for ${message} (last: ${JSON.stringify(last)})`);
+      },
+      async screenshot(file) {
+        const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+        await writeFile(file, Buffer.from(data, 'base64'));
+      },
+      setViewport: (w, h, mobile = false) =>
+        cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile }),
+      setColorScheme: (value) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }),
+      async close() {
+        cdp.close();
+        await fetch(`http://127.0.0.1:${port}/json/close/${target.id}`).catch(() => {});
+      },
+    };
+    pages.push(page);
+    return page;
+  }
+
+  async function close() {
+    for (const page of pages) await page.close().catch(() => {});
+    chrome.kill();
+    await exited;
+    await rm(profileDir, { recursive: true, force: true });
+  }
+
+  return { openPage, close };
+}

@@ -6,6 +6,7 @@
 import { Emitter } from '../core/emitter.js';
 import { Peer, DEFAULT_ICE_SERVERS } from './peer.js';
 import { LocalSignaling } from './local-signaling.js';
+import { TrackerSignaling, DEFAULT_TRACKERS } from './tracker-signaling.js';
 import { encodeSignal, decodeSignal } from './manual-signaling.js';
 
 const DEFAULT_MAX_PEERS = 30;
@@ -18,28 +19,79 @@ export class Network extends Emitter {
   #maxPeers;
   #iceServers;
   #namespace;
+  #trackers;
+  #trackerOptions;
   #pending = new Set(); // peers created but not open yet
   #local = null;
+  #tracker = null;
 
   /**
-   * @param {object} options
-   * @param {Swarm}  options.swarm
-   * @param {number} [options.maxPeers]   limit on open + connecting peers
-   * @param {Array}  [options.iceServers]
-   * @param {string} [options.namespace]  separates networks (see DESIGN.md §13)
+   * @param {object}   options
+   * @param {Swarm}    options.swarm
+   * @param {number}   [options.maxPeers]        limit on open + connecting peers
+   * @param {Array}    [options.iceServers]
+   * @param {string}   [options.namespace]       separates networks (see DESIGN.md §13)
+   * @param {string[]} [options.trackers]        WebTorrent tracker URLs
+   * @param {object}   [options.trackerOptions]  passed to TrackerSignaling (tests)
    */
-  constructor({ swarm, maxPeers = DEFAULT_MAX_PEERS, iceServers = DEFAULT_ICE_SERVERS, namespace = 'p2p-social/v1' }) {
+  constructor({
+    swarm,
+    maxPeers = DEFAULT_MAX_PEERS,
+    iceServers = DEFAULT_ICE_SERVERS,
+    namespace = 'p2p-social/v1',
+    trackers = DEFAULT_TRACKERS,
+    trackerOptions = {},
+  }) {
     super();
     this.#swarm = swarm;
     this.#maxPeers = maxPeers;
     this.#iceServers = iceServers;
     this.#namespace = namespace;
+    this.#trackers = trackers;
+    this.#trackerOptions = trackerOptions;
   }
 
   canConnect = () => this.#swarm.size + this.#pending.size < this.#maxPeers;
 
   get localEnabled() {
     return this.#local !== null;
+  }
+
+  get internetEnabled() {
+    return this.#tracker !== null;
+  }
+
+  get trackers() {
+    return [...this.#trackers];
+  }
+
+  /** Per-tracker connection state: [{ url, state, error }]. */
+  trackerStatus() {
+    return this.#tracker?.status() ?? this.#trackers.map((url) => ({ url, state: 'off', error: null }));
+  }
+
+  // ------------------------------------------------------------ internet (WebTorrent trackers)
+
+  enableInternet() {
+    if (this.#tracker) return;
+    this.#tracker = new TrackerSignaling({
+      ...this.#trackerOptions,
+      createPeer: ({ initiator }) => this.#createPeer({ initiator }),
+      canConnect: this.canConnect,
+      namespace: this.#namespace,
+      trackers: this.#trackers,
+    });
+    this.#tracker.on('peer', (peer, topic) => this.#adopt(peer, 'internet', topic));
+    this.#tracker.on('status', () => this.emit('status'));
+    this.#tracker.join(GLOBAL_TOPIC);
+    this.emit('status');
+  }
+
+  disableInternet() {
+    if (!this.#tracker) return;
+    this.#tracker.stop();
+    this.#tracker = null;
+    this.emit('status');
   }
 
   // ------------------------------------------------------------ tabs (BroadcastChannel)
@@ -104,6 +156,7 @@ export class Network extends Emitter {
   // ------------------------------------------------------------ lifecycle
 
   stop() {
+    this.disableInternet();
     this.disableLocal();
     for (const peer of [...this.#pending]) peer.close();
   }
