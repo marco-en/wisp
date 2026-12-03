@@ -21,6 +21,7 @@ export class BlobStore extends Emitter {
   #backend;
   #cacheBytes;
   #keep;
+  #pinned = new Set(); // hashes kept for this session whatever keep() says
   #meta = new Map(); // hash -> { hash, bytes, lastUsed, stored }  (stored: lastUsed as persisted)
   #pruneTimer = null;
   #pruning = null;
@@ -49,6 +50,19 @@ export class BlobStore extends Emitter {
     this.#keep = keep;
   }
 
+  /**
+   * Never evict these blobs during this session, whatever keep() says. A
+   * restore pins the images it brings: they become "your own" only once the
+   * page reloads with the restored identity.
+   */
+  pin(hashes) {
+    for (const hash of hashes) this.#pinned.add(hash);
+  }
+
+  #kept(hash) {
+    return this.#pinned.has(hash) || this.#keep(hash);
+  }
+
   has(hash) {
     return this.#meta.has(hash);
   }
@@ -59,7 +73,7 @@ export class BlobStore extends Emitter {
     let cached = 0;
     for (const meta of this.#meta.values()) {
       total += meta.bytes;
-      if (!this.#keep(meta.hash)) cached += meta.bytes;
+      if (!this.#kept(meta.hash)) cached += meta.bytes;
     }
     return { total, cached };
   }
@@ -110,7 +124,7 @@ export class BlobStore extends Emitter {
   async #prune() {
     clearTimeout(this.#pruneTimer);
     this.#pruneTimer = null;
-    const cached = [...this.#meta.values()].filter((meta) => !this.#keep(meta.hash));
+    const cached = [...this.#meta.values()].filter((meta) => !this.#kept(meta.hash));
     let size = cached.reduce((n, meta) => n + meta.bytes, 0);
     if (size <= this.#cacheBytes) return [];
     cached.sort((a, b) => a.lastUsed - b.lastUsed);

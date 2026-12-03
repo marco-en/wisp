@@ -11,6 +11,7 @@ import { IdbBackend } from './core/idb-backend.js';
 import { loadOrCreateIdentity } from './core/identity.js';
 import { Store } from './core/store.js';
 import { BlobStore } from './core/blobs.js';
+import { createBackupService } from './core/backup.js';
 import { Swarm } from './net/swarm.js';
 import { Network } from './net/network.js';
 import { Rooms } from './net/rooms.js';
@@ -69,7 +70,7 @@ function isMetered() {
 }
 
 /**
- * @returns {Promise<{ store, blobs, swarm, network, rooms, media, identity, settings, saveSettings, profileName }>}
+ * @returns {Promise<{ store, blobs, swarm, network, rooms, media, backups, identity, settings, saveSettings, profileName }>}
  */
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
@@ -107,6 +108,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   const saveSettings = (value) => backend.setMeta('settings', { ...value });
 
   const blobs = await new BlobStore(backend).open();
+  const backups = await createBackupService({ backend, store, blobs, identity });
   const swarm = new Swarm(store, identity, { blobs: true });
   const exchange = new BlobExchange({ swarm, blobs }).start();
   const media = new Media({ store, blobs, exchange, me: identity.id, prefetch: settings.imagePrefetch, isMetered }).start();
@@ -121,5 +123,5 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
     network.stop();
   });
 
-  return { store, blobs, swarm, network, rooms, media, identity, settings, saveSettings, profileName };
+  return { store, blobs, swarm, network, rooms, media, backups, identity, settings, saveSettings, profileName };
 }

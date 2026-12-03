@@ -33,6 +33,51 @@ export async function exportPublicKey(key) {
   return b64url(await subtle.exportKey('raw', key));
 }
 
+/**
+ * Both keypairs of an identity as { signing: { d, x }, encryption: { d, x } }:
+ * the private (d) and public (x) halves as base64url, as in a JWK. For backups.
+ */
+export async function exportKeyPairs({ signing, encryption }) {
+  const halves = async (privateKey) => {
+    const { d, x } = await subtle.exportKey('jwk', privateKey);
+    return { d, x };
+  };
+  return { signing: await halves(signing.privateKey), encryption: await halves(encryption.privateKey) };
+}
+
+/**
+ * The inverse of exportKeyPairs: { signing, encryption } CryptoKeyPairs,
+ * extractable so they can be backed up again. Throws if a value is malformed
+ * or a private key does not belong to its public key.
+ */
+export async function importKeyPairs({ signing, encryption } = {}) {
+  for (const half of [signing, encryption]) {
+    if (!isB64url(half?.d, PUBLIC_KEY_LENGTH) || !isB64url(half?.x, PUBLIC_KEY_LENGTH)) throw new Error('malformed key');
+  }
+  const jwk = (crv, { d, x }, withPrivate) => ({ kty: 'OKP', crv, x, ...(withPrivate && { d }) });
+  const pairs = {
+    signing: {
+      privateKey: await subtle.importKey('jwk', jwk('Ed25519', signing, true), ED25519, true, ['sign']),
+      publicKey: await subtle.importKey('jwk', jwk('Ed25519', signing, false), ED25519, true, ['verify']),
+    },
+    encryption: {
+      privateKey: await subtle.importKey('jwk', jwk('X25519', encryption, true), X25519, true, ['deriveBits']),
+      publicKey: await subtle.importKey('jwk', jwk('X25519', encryption, false), X25519, true, []),
+    },
+  };
+
+  // WebCrypto does not promise to check that d and x belong together; a
+  // mismatch would sign messages nobody can verify, or miss our own DMs.
+  const probe = randomBytes(32);
+  const sig = await subtle.sign(ED25519, pairs.signing.privateKey, probe);
+  if (!(await subtle.verify(ED25519, pairs.signing.publicKey, sig, probe))) throw new Error('signing keys do not match');
+  const other = await subtle.generateKey(X25519, false, ['deriveBits']);
+  const ours = await subtle.deriveBits({ name: 'X25519', public: other.publicKey }, pairs.encryption.privateKey, 256);
+  const theirs = await subtle.deriveBits({ name: 'X25519', public: pairs.encryption.publicKey }, other.privateKey, 256);
+  if (b64url(ours) !== b64url(theirs)) throw new Error('encryption keys do not match');
+  return pairs;
+}
+
 // ---------------------------------------------------------------- hashing
 
 export async function sha256(bytes) {
@@ -182,28 +227,46 @@ async function passwordKey(password, salt, iterations) {
   );
 }
 
-export async function encryptWithPassword(password, plaintext, iterations = PBKDF2_ITERATIONS) {
+/**
+ * Encrypt bytes under a password, keeping the ciphertext binary (for large
+ * payloads such as backups): { params: { kdf, iterations, salt, iv }, ct }.
+ */
+export async function encryptBytesWithPassword(password, plaintext, iterations = PBKDF2_ITERATIONS) {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const key = await passwordKey(password, salt, iterations);
-  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
-  return { kdf: 'PBKDF2-SHA256', iterations, salt: b64url(salt), iv: b64url(iv), ct: b64url(ct) };
+  const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext));
+  return { params: { kdf: 'PBKDF2-SHA256', iterations, salt: b64url(salt), iv: b64url(iv) }, ct };
+}
+
+/** Inverse of encryptBytesWithPassword. Throws if the password is wrong or anything was tampered with. */
+export async function decryptBytesWithPassword(password, params, ct) {
+  if (
+    params?.kdf !== 'PBKDF2-SHA256' ||
+    !Number.isSafeInteger(params.iterations) ||
+    params.iterations < 1 ||
+    params.iterations > PBKDF2_MAX_ITERATIONS ||
+    !isB64url(params.salt) ||
+    !isB64url(params.iv)
+  ) {
+    throw new Error('unsupported or malformed encrypted data');
+  }
+  const key = await passwordKey(password, fromB64url(params.salt), params.iterations);
+  try {
+    return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(params.iv) }, key, ct));
+  } catch {
+    throw new Error('wrong password or corrupted data');
+  }
+}
+
+/** As encryptBytesWithPassword, in one JSON-friendly box: { kdf, iterations, salt, iv, ct }. */
+export async function encryptWithPassword(password, plaintext, iterations = PBKDF2_ITERATIONS) {
+  const { params, ct } = await encryptBytesWithPassword(password, plaintext, iterations);
+  return { ...params, ct: b64url(ct) };
 }
 
 /** Throws if the password is wrong or the box was tampered with. */
 export async function decryptWithPassword(password, box) {
-  if (
-    box?.kdf !== 'PBKDF2-SHA256' ||
-    !Number.isSafeInteger(box.iterations) ||
-    box.iterations < 1 ||
-    box.iterations > PBKDF2_MAX_ITERATIONS
-  ) {
-    throw new Error('unsupported or malformed encrypted data');
-  }
-  const key = await passwordKey(password, fromB64url(box.salt), box.iterations);
-  try {
-    return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(box.iv) }, key, fromB64url(box.ct)));
-  } catch {
-    throw new Error('wrong password or corrupted data');
-  }
+  if (!isB64url(box?.ct)) throw new Error('unsupported or malformed encrypted data');
+  return decryptBytesWithPassword(password, box, fromB64url(box.ct));
 }

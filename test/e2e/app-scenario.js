@@ -59,7 +59,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   const shot = async (page, name) => screenshotDir && page.screenshot(path.join(screenshotDir, `${name}.png`));
   const appUrl = (profile) => `${base}/?profile=${profile}&trackers=${encodeURIComponent(trackerUrl)}`;
 
-  let alice, bob, carol, aliceId;
+  let alice, alice2, bob, carol, aliceId;
   try {
     await step('alice creates a profile and posts', async () => {
       alice = ui(await chrome.openPage(appUrl('alice')));
@@ -379,10 +379,102 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
         await shot(alice.page, '08-mobile');
       });
     }
+
+    // Moving to a new device: alice backs up, closes her tab, and restores in a
+    // fresh profile slot (another browser, as far as the app can tell).
+    const PASSWORD = 'a long backup passphrase';
+    let backupBase64;
+
+    await step('alice downloads a password-protected backup', async () => {
+      await alice.page.bringToFront();
+      await alice.go('#/me');
+      await alice.page.waitFor(`document.querySelector('.backup-status')?.textContent.startsWith('No backup yet')`, { message: 'no backup yet' });
+      // Catch the file handed to the browser (images use object URLs too, hence the type).
+      await alice.page.evaluate(`(() => {
+        window.__downloads = [];
+        const create = URL.createObjectURL;
+        URL.createObjectURL = (blob) => {
+          if (blob.type === 'application/octet-stream') window.__downloads.push(blob);
+          return create.call(URL, blob);
+        };
+      })()`);
+      await alice.click('.backup .backup-open');
+      await alice.page.waitFor(`document.querySelector('.backup-dialog input[name=password]')`, { message: 'backup dialog' });
+      await alice.fill('.backup-dialog input[name=password]', 'short');
+      await alice.fill('.backup-dialog input[name=confirm]', 'short');
+      await alice.click('.backup-dialog .backup-submit');
+      await alice.page.waitFor(`document.querySelector('.backup-error')?.textContent.includes('at least')`, { message: 'short password refused' });
+      await alice.fill('.backup-dialog input[name=password]', PASSWORD);
+      await alice.fill('.backup-dialog input[name=confirm]', PASSWORD);
+      await alice.click('.backup-dialog .backup-submit');
+      await alice.page.waitFor('window.__downloads.length === 1', { message: 'backup file downloaded', timeout: 30_000 });
+      await alice.page.waitFor(`document.querySelector('.backup-status')?.textContent.includes('up to date')`, { message: 'backup up to date' });
+      backupBase64 = await alice.page.evaluate(`(async () => {
+        const bytes = new Uint8Array(await window.__downloads[0].arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(bin);
+      })()`);
+      await alice.page.close(); // the old device stops writing
+      // Peers notice a vanished tab only when WebRTC gives up on it (~15 s).
+      // Until then they keep that connection and refuse a second one from the
+      // same identity, so a restore in that window connects later. Moving
+      // devices takes longer than that in practice; wait it out here.
+      await bob.go('#/network');
+      await bob.page.waitFor(
+        `![...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === 'Alice' && el.closest('li').querySelector('.badge')?.textContent === 'this browser')`,
+        { message: "bob drops the closed tab's connection", timeout: 30_000 },
+      );
+    });
+
+    await step('the backup restores alice, with her posts and images, on the new device', async () => {
+      alice2 = ui(await chrome.openPage(appUrl('alice2')));
+      if (screenshotDir) await alice2.page.setColorScheme('light');
+      await alice2.page.waitFor(`document.querySelector('.welcome .restore-open')`, { message: 'restore offered on the welcome form' });
+      await alice2.click('.welcome .restore-open');
+      await alice2.page.waitFor(`document.querySelector('.restore-dialog .restore-file')`, { message: 'restore dialog' });
+      await alice2.page.evaluate(`(() => {
+        const bin = atob(${js(backupBase64)});
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], 'alice.wisp'));
+        const input = document.querySelector('.restore-dialog .restore-file');
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await alice2.page.waitFor(`document.querySelector('.restore-file-name')?.textContent === 'alice.wisp'`, { message: 'file chosen' });
+      await alice2.fill('.restore-dialog input[name=password]', 'not the password');
+      await alice2.click('.restore-dialog .restore-submit');
+      await alice2.page.waitFor(`document.querySelector('.restore-error')?.textContent.startsWith('Wrong password')`, { message: 'wrong password refused' });
+      await alice2.fill('.restore-dialog input[name=password]', PASSWORD);
+      await alice2.click('.restore-dialog .restore-submit');
+      await alice2.page.waitFor(`document.querySelector('.restore-summary')?.textContent.includes('Alice')`, { message: 'backup summary', timeout: 30_000 });
+      if (await alice2.page.evaluate(`!!document.querySelector('.restore-replaces')`)) throw new Error('a fresh browser has nothing to replace');
+      if (screenshotDir) await new Promise((r) => setTimeout(r, 400)); // let the button settle
+      await shot(alice2.page, '13-restore');
+      await alice2.click('.restore-dialog .restore-confirm');
+
+      // The page reloads with the restored identity.
+      await alice2.page.waitFor(`document.querySelector('.me-name')?.textContent === 'Alice' && location.hash === '#/me'`, { message: 'restored as alice' });
+      await alice2.page.waitFor(`document.querySelector('.toast')?.textContent.includes('restored')`, { message: 'restored notice' });
+      if ((await alice2.text('.full-id')) !== aliceId) throw new Error('restored a different id');
+      await alice2.page.waitFor(`document.querySelector('.backup-status')?.textContent.includes('up to date')`, { message: 'the restored backup counts' });
+      await alice2.page.bringToFront();
+      await alice2.page.waitFor(postLoaded(alice2, 'Photos from Alice', 3), { message: 'own images after restore', timeout: 20_000 });
+    });
+
+    await step("alice's next post from the new device continues her log at bob", async () => {
+      await alice2.go('#/home');
+      await post(alice2, 'Now posting from my new device');
+      await bob.page.bringToFront();
+      await bob.go('#/home');
+      await bob.page.waitFor(bob.postExpr('Now posting from my new device'), { message: 'post from the restored identity at bob', timeout: 20_000 });
+    });
   } catch {
     // the failing step is already recorded
   }
-  const errors = [...(alice?.page.errors ?? []), ...(bob?.page.errors ?? []), ...(carol?.errors ?? [])];
+  const errors = [...(alice?.page.errors ?? []), ...(alice2?.page.errors ?? []), ...(bob?.page.errors ?? []), ...(carol?.errors ?? [])];
   if (errors.length) results.push({ name: 'no page errors', ok: false, error: errors.join('\n') });
   return results;
 }

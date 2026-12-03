@@ -12,6 +12,7 @@ import { useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useToast } from '../state/toast.jsx';
+import { RestoreDialog } from './Backup.jsx';
 
 export function ProfileForm({ welcome = false }) {
   const { identity } = useServices();
@@ -22,6 +23,7 @@ export function ProfileForm({ welcome = false }) {
   const [name, setName] = useState(current?.name ?? '');
   const [bio, setBio] = useState(current?.bio ?? '');
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -74,13 +76,19 @@ export function ProfileForm({ welcome = false }) {
             minRows={3}
             slotProps={{ htmlInput: { maxLength: LIMITS.bioLength } }}
           />
-          <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+          <Stack direction="row" spacing={1} useFlexGap sx={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            {welcome && (
+              <Button className="restore-open" onClick={() => setRestoring(true)}>
+                Restore from a backup
+              </Button>
+            )}
             <Button type="submit" variant="contained" disabled={busy}>
               {welcome ? 'Create profile' : 'Save'}
             </Button>
           </Stack>
         </Stack>
       </CardContent>
+      {restoring && <RestoreDialog onClose={() => setRestoring(false)} />}
     </Card>
   );
 }

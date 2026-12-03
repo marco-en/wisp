@@ -27,7 +27,12 @@ export async function loadOrCreateIdentity(backend) {
   const stored = await backend.getMeta(META_KEY);
   if (stored) return identityFromKeyPairs(stored);
   const identity = await createIdentity();
-  // CryptoKey objects are structured-cloneable, so IndexedDB stores them as-is.
-  await backend.setMeta(META_KEY, identity.keyPairs);
+  await saveIdentity(backend, identity.keyPairs);
   return identity;
+}
+
+/** Make `keyPairs` the identity loaded from this backend from now on (a restore replaces the old one). */
+export function saveIdentity(backend, keyPairs) {
+  // CryptoKey objects are structured-cloneable, so IndexedDB stores them as-is.
+  return backend.setMeta(META_KEY, keyPairs);
 }

@@ -57,10 +57,67 @@ run (WebTorrent trackers) plus fully serverless fallbacks (§5).
   - **Ed25519 signing key**: the public key *is* the user ID (32 bytes, base64url, 43 chars).
   - **X25519 encryption key**: for DMs; its public half is published in the signed profile, binding it to the identity.
 - Keys are stored as `CryptoKey` objects in IndexedDB.
-- **Backup**: a password-encrypted file containing the keys **and the user's own log**, so restoring never reuses sequence numbers (which would fork the log).
+- **Backup**: a password-encrypted file containing the keys **and the user's own log**, so restoring never reuses sequence numbers (which would fork the log); see §3.1.
 - Display names are not unique; the UI always shows a short ID next to the name.
 
-### 3.1 Multiple devices (planned)
+### 3.1 Backup and restore
+
+Implemented in `src/core/backup.js`; the UI is the Backup card of the profile
+section, and "Restore from a backup" on the welcome form.
+
+**What a backup holds**: the keys, the whole own log (seq 1 to the latest), and
+every image version (display and zoom) the log references that this browser holds.
+Images the browser no longer has are left out and counted, so the person is told.
+Other people's logs are not included: peers hold them.
+
+**File format** (`.wisp`, binary, lengths big-endian):
+
+```
+"WISPBAK1"                            8 bytes
+u32 length + header JSON              { kdf: "PBKDF2-SHA256", iterations, salt, iv }
+AES-256-GCM ciphertext of the payload
+payload = u32 length + manifest JSON, then each blob's bytes in manifest order
+manifest = { v: 1, createdAt, id,
+             keys: { signing: { d, x }, encryption: { d, x } },   // JWK fields, base64url
+             messages: [msg, …], blobs: [{ hash, bytes }, …] }
+```
+
+Images stay binary rather than base64 inside the JSON, which would make the file a
+third larger. The password key is PBKDF2-SHA256 with 600k iterations (§8); the
+password must be at least 8 characters. GCM authenticates everything, so a wrong
+password and a damaged file are one error ("Wrong password, or the file is damaged").
+Files over 512 MB are refused before reading.
+
+**Opening a backup** decrypts and checks it without changing anything: version,
+every message authored by the backup's id, blob lengths adding up, and each private
+key matching its public key (a sign/verify and an X25519 agreement probe, since
+WebCrypto doesn't promise that check on import). The person then sees whose
+identity it is, its date, and its number of posts and images before confirming.
+
+**Restoring** runs in this order, so a failure never leaves keys without their log:
+
+1. Ingest the messages like any received from a peer (full validation). If this
+   browser holds a different version of that log (a fork), refuse and change nothing.
+2. Store the images, pinned (never evicted) until the reload, after which they count
+   as the person's own.
+3. Save the keys as this browser profile's identity, then reload the page.
+
+Restoring replaces the identity in this browser profile. If that identity has
+published anything, the dialog says so and suggests backing it up first. Restoring
+the identity the browser already has just adds whatever is missing.
+
+**After restoring**, peers send the rest of the own log as usual: a `hello` lists our
+seq for our own id, and they answer with what follows. The `meta` key `lastBackup`
+(`{ at, seq }`) records the latest backup made or restored here; the profile section
+shows it, and says it is out of date once the log has grown past `seq`.
+
+**Stale backups.** A backup older than the log is safe to restore only once the
+missing messages have arrived from peers: posting first would reuse a seq the old
+device already used and fork the log. The restore dialog asks the person to stop
+using the old device and to wait for later posts to show up before posting. Nothing
+enforces it: the app can't know whether a newer version of the log exists.
+
+### 3.2 Multiple devices (planned)
 
 Not built yet; v1 is one device per identity.
 
@@ -130,8 +187,8 @@ device logs under their root ID; then clients start writing them and offer linki
 Existing accounts need no migration: today's key becomes the root key and its log the
 root log.
 
-Backup/restore (milestone 4) comes first: it covers "I got a new phone" on its own,
-and the root device relies on it.
+Backup/restore (§3.1, built first) covers "I got a new phone" on its own, and the
+root device relies on it.
 
 ## 4. Data model: one signed append-only log per user
 
@@ -351,14 +408,14 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
   - For each recipient, including the sender so they can read their own sent messages, an ephemeral X25519 key plus HKDF-SHA256 derives a key-wrapping key for the content key.
   - The envelope lists **no recipient IDs**. Clients trial-decrypt `dm` messages (one key agreement per entry) and keep what opens. Observers see that a DM exists and who sent it, not who receives it. Entries are shuffled.
   - The plaintext includes `from` and `to`; readers require `from === author`, which prevents re-posting someone else's ciphertext as your own.
-- **Backup**: PBKDF2-SHA256 (600k iterations) + AES-GCM.
+- **Backup**: PBKDF2-SHA256 (600k iterations) + AES-256-GCM over the whole file (§3.1).
 - **Peer handshake**: unauthenticated in v1 (stored data is self-authenticating). Later: a signed challenge in `hello` bound to the DTLS fingerprints.
 - Ed25519/X25519 support is checked at startup; the app refuses to run without it.
 
 ## 9. Storage
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
-- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup).
+- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup).
 - **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good; the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
@@ -380,7 +437,8 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 
 **Known limits**
 - Deletes are best effort.
-- One device per identity in v1 (multi-device needs device subkeys, §3.1).
+- One device per identity in v1 (multi-device needs device subkeys, §3.2).
+- Restoring a backup older than the log can fork it if the person posts before the newer messages arrive from peers (§3.1).
 - No forward secrecy for DMs (Double Ratchet later).
 - IPs are visible to peers (inherent to WebRTC; TURN-only mode later).
 
@@ -413,11 +471,11 @@ Milestones:
 1. Core: crypto, feed format/validation, store, Node tests.
 2. Network: WebRTC wrapper, gossip, BroadcastChannel and manual signaling.
 3. UI: profile, posts, follow, like, people; global tracker swarm.
-4. DMs, block list, backup/restore.
+4. DMs, block list, backup/restore (backup/restore done, §3.1, including own images).
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
-7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images go in the backup when backup/restore (4) is built; encrypted DM images come with the DM screen.
-8. Later: groups, multi-device (device logs and pairing, §3.1; after backup/restore), PWA/offline.
+7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
+8. Later: groups, multi-device (device logs and pairing, §3.2), PWA/offline.
 
 ## 13. Open decisions
 

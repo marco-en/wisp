@@ -9,9 +9,13 @@ import {
   open,
   encryptWithPassword,
   decryptWithPassword,
+  encryptBytesWithPassword,
+  decryptBytesWithPassword,
+  exportKeyPairs,
+  importKeyPairs,
   MAX_RECIPIENTS,
 } from '../src/core/crypto.js';
-import { createIdentity } from '../src/core/identity.js';
+import { createIdentity, identityFromKeyPairs } from '../src/core/identity.js';
 
 const FAST = 1000; // PBKDF2 iterations for tests only
 
@@ -91,6 +95,39 @@ test('password encryption rejects wrong password, tampering and bad parameters',
   await assert.rejects(decryptWithPassword('pw', { ...box, iterations: FAST + 1 }), /wrong password/);
   await assert.rejects(decryptWithPassword('pw', { ...box, iterations: 1e9 }), /unsupported/);
   await assert.rejects(decryptWithPassword('pw', { ...box, kdf: 'scrypt' }), /unsupported/);
+});
+
+test('key pairs export and import, and still sign, verify and decrypt', async () => {
+  const alice = await createIdentity();
+  const exported = await exportKeyPairs(alice.keyPairs);
+  const again = await identityFromKeyPairs(await importKeyPairs(exported));
+  assert.equal(again.id, alice.id);
+  assert.equal(again.encryptionPublicKey, alice.encryptionPublicKey);
+  const sig = await sign(again.signingKey, utf8('x'));
+  assert.equal(await verify(alice.id, sig, utf8('x')), true);
+  const box = await seal([alice.encryptionPublicKey], utf8('secret'));
+  assert.equal(fromUtf8(await open(again.encryptionKey, again.encryptionPublicKey, box)), 'secret');
+  assert.deepEqual(await exportKeyPairs(again.keyPairs), exported, 'imported keys are extractable');
+});
+
+test('importing keys refuses malformed values and mismatched halves', async () => {
+  const [alice, bob] = await Promise.all([createIdentity(), createIdentity()]);
+  const a = await exportKeyPairs(alice.keyPairs);
+  const b = await exportKeyPairs(bob.keyPairs);
+  await assert.rejects(importKeyPairs({ ...a, signing: { d: a.signing.d, x: b.signing.x } }));
+  await assert.rejects(importKeyPairs({ ...a, encryption: { d: a.encryption.d, x: b.encryption.x } }));
+  await assert.rejects(importKeyPairs({ ...a, signing: { d: 'short', x: a.signing.x } }), /malformed/);
+  await assert.rejects(importKeyPairs({}), /malformed/);
+});
+
+test('binary password encryption round-trips and refuses tampering', async () => {
+  const { params, ct } = await encryptBytesWithPassword('pw', utf8('payload'), FAST);
+  assert.ok(ct instanceof Uint8Array);
+  assert.equal(fromUtf8(await decryptBytesWithPassword('pw', params, ct)), 'payload');
+  const flipped = ct.slice();
+  flipped[0] ^= 1;
+  await assert.rejects(decryptBytesWithPassword('pw', params, flipped), /wrong password/);
+  await assert.rejects(decryptBytesWithPassword('pw', { ...params, salt: '!' }, ct), /unsupported/);
 });
 
 test('passwords are Unicode-normalized', async () => {

@@ -50,7 +50,10 @@ tabs, invite codes) and the UI (profile, posts, follow, like, people, network).
 Per-author rooms (from milestone 5) are done too: following someone, or opening their
 profile, joins a tracker room where everyone who has their posts meets, so an ID alone
 is enough to find them.
-Next: encrypted direct messages, blocking, and identity backup (milestone 4).
+Identity backup (from milestone 4) is done: the profile section downloads a
+password-encrypted file with your keys, your log and your images, and restores it in
+another browser (also offered on the welcome form).
+Next: encrypted direct messages and blocking (the rest of milestone 4).
 
 | Module | Purpose |
 |--------|---------|
@@ -58,9 +61,10 @@ Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 | [src/bootstrap.js](src/bootstrap.js) | Support checks, one-tab-per-profile lock, storage, identity, networking |
 | [src/ui/](src/ui/) | The interface: React + Material UI (see below) |
 | [src/core/encoding.js](src/core/encoding.js) | base64url, UTF-8, canonical JSON, random ids |
-| [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password encryption |
+| [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password encryption, key export/import |
 | [src/core/feed.js](src/core/feed.js) | Message format, per-type body schemas, `createMessage`, `verifyMessage` |
 | [src/core/identity.js](src/core/identity.js) | Keypairs, load-or-create from a backend |
+| [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own log and own images; open, check, restore |
 | [src/core/store.js](src/core/store.js) | Append-only logs with serialized writes; `publish`, `ingest`, `clock`, `entries` |
 | [src/core/views.js](src/core/views.js) | Derived state: profiles, follows, followers, likes, feeds |
 | [src/core/idb-backend.js](src/core/idb-backend.js) | IndexedDB persistence (browser) |
@@ -81,7 +85,7 @@ Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 | [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>` |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
 | [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
-| [src/ui/components/](src/ui/components/) | Shared pieces: post card and list, composer, profile form, avatars, follow buttons, status dots, copy/code boxes |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and list, composer, profile form, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
 | [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
 
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an
