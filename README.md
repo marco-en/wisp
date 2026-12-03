@@ -9,6 +9,11 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Try it
 
+Live at **https://marco-en.github.io/wisp/**, built and deployed from `main` by
+[.github/workflows/pages.yml](.github/workflows/pages.yml) (GitHub Pages, source: GitHub Actions).
+
+To run it locally:
+
 ```sh
 npm install
 npm start          # dev server with hot reload: http://localhost:8080
