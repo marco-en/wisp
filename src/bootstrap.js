@@ -118,10 +118,16 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
   if (settings.internet) network.enableInternet();
   if (settings.local) network.enableLocal();
+  // Leaving the page: stop discovery and close every connection, so peers see
+  // us go at once. Left to the browser, the connections would linger at the
+  // peers' end until WebRTC gives up on them (~15 s).
   window.addEventListener('pagehide', () => {
     rooms.stop();
     network.stop();
+    swarm.close();
   });
+  // A page restored from the back/forward cache has nothing running: start over.
+  window.addEventListener('pageshow', (event) => event.persisted && location.reload());
 
   return { store, blobs, swarm, network, rooms, media, backups, identity, settings, saveSettings, profileName };
 }

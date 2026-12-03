@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { until, sleep, connPair, createNode, link, sameClock, FakeConn } from './helpers.js';
-import { PROTOCOL_VERSION } from '../src/net/swarm.js';
+import { PROTOCOL_VERSION, Swarm } from '../src/net/swarm.js';
+import { Store } from '../src/core/store.js';
+import { MemoryBackend } from '../src/core/memory-backend.js';
 import { createIdentity } from '../src/core/identity.js';
 import { createMessage } from '../src/core/feed.js';
 
@@ -12,12 +14,12 @@ async function postMany(node, n, text = 'post') {
 }
 
 /** A raw connection into a node's swarm, driven by the test. */
-async function probe(node, { author, all = false, have = {} } = {}) {
+async function probe(node, { author, all = false, have = {}, session } = {}) {
   const [mine, theirs] = connPair();
   node.swarm.add(theirs);
   const id = author ?? (await createIdentity()).id;
   const send = (frame) => mine.send(JSON.stringify(frame));
-  send({ t: 'hello', v: PROTOCOL_VERSION, author: id, all, have });
+  send({ t: 'hello', v: PROTOCOL_VERSION, author: id, all, have, ...(session !== undefined && { session }) });
   // received(t): frames of type t the node sent to us
   return { conn: mine, id, send, received: (t) => theirs.sent.filter((f) => f.t === t) };
 }
@@ -149,6 +151,52 @@ test('duplicate connections between two identities collapse to the same one', as
   assert.equal(b1.closed, !aInitiated);
   assert.equal(b2.closed, aInitiated);
   assert.equal(a2.closed, aInitiated);
+});
+
+/** The same identity in another page load: a new store and swarm (so a new session). */
+async function reload(node) {
+  const store = new Store(new MemoryBackend());
+  await store.open();
+  return { identity: node.identity, store, swarm: new Swarm(store, node.identity) };
+}
+
+test("a new page load of an identity replaces its older connection, whichever side dials", async () => {
+  for (const newcomerDials of [true, false]) {
+    const [alice, bob] = await Promise.all([createNode(), createNode()]);
+    const [, oldAtBob] = link(alice, bob);
+    await until(() => bob.swarm.peers()[0]?.remote === alice.identity.id, { message: 'first hello' });
+    // Alice's tab vanishes without closing anything: her old connection stays
+    // open at bob's end. Then she comes back in a new page load.
+    const alice2 = await reload(alice);
+    const [, newAtBob] = newcomerDials ? link(alice2, bob) : link(bob, alice2).reverse();
+    await until(() => oldAtBob.closed, { message: 'old connection closed' });
+    assert.equal(newAtBob.closed, false);
+    assert.equal(bob.swarm.size, 1);
+    const entry = await post(alice2, 'back');
+    await until(() => bob.store.get(entry.id), { message: 'gossip over the new connection' });
+  }
+});
+
+test('duplicate connections: same session or no session keeps the first, a different session the newcomer', async () => {
+  const cases = [
+    { first: 'sessionAAAA', second: 'sessionAAAA', closed: 'second' }, // one page load dialed twice
+    { first: 'sessionAAAA', second: 'sessionBBBB', closed: 'first' }, // a new page load
+    { first: undefined, second: 'sessionBBBB', closed: 'second' }, // a peer too old to send one
+    { first: 'sessionAAAA', second: undefined, closed: 'second' },
+    { first: 'sessionAAAA', second: 'bad session!', closed: 'second' }, // malformed: as if absent
+  ];
+  for (const { first, second, closed } of cases) {
+    const node = await createNode();
+    const author = (await createIdentity()).id;
+    const a = await probe(node, { author, session: first });
+    await until(() => node.swarm.peers().some((p) => p.remote === author), { message: 'first hello' });
+    const b = await probe(node, { author, session: second });
+    const [gone, kept] = closed === 'first' ? [a, b] : [b, a];
+    await until(() => gone.conn.closed, { message: `${closed} closed (${first} / ${second})` });
+    await sleep(20);
+    assert.equal(kept.conn.closed, false, `${first} / ${second}`);
+    assert.equal(node.swarm.size, 1);
+  }
 });
 
 test('connections to ourselves, wrong versions, junk and silence are closed', async () => {

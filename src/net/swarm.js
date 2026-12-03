@@ -5,13 +5,16 @@
 // and optionally `source` / `topic` labels. Peer (WebRTC) is one; tests use fakes.
 //
 // Frames are JSON:
-//   hello { t, v, author, all, have, blobs? }
+//   hello { t, v, author, all, have, blobs?, session? }
 //                                      first frame on every connection.
 //                                      have: { author: latestSeq } for the logs
 //                                      the sender holds or wants (0 = wants, has
 //                                      none); all: also send logs not in `have`;
 //                                      blobs: true if the sender serves images on
-//                                      the connection's blobs channel (§7.2).
+//                                      the connection's blobs channel (§7.2);
+//                                      session: random id of the sender's swarm
+//                                      (one per page load), for duplicate
+//                                      connections (below).
 //   want  { t, have }                  send what follows these seqs (gap repair)
 //   msgs  { t, msgs }                  signed messages, at most ~64 KB per frame
 //
@@ -25,6 +28,7 @@
 
 import { Emitter } from '../core/emitter.js';
 import { isAuthorId } from '../core/feed.js';
+import { randomId } from '../core/encoding.js';
 
 export const PROTOCOL_VERSION = 1;
 
@@ -34,6 +38,7 @@ const MAX_MSGS_PER_FRAME = 1000;
 const MAX_CLOCK_ENTRIES = 100_000;
 const HELLO_TIMEOUT_MS = 15_000;
 const WANT_THROTTLE_MS = 5_000;
+const SESSION_RE = /^[A-Za-z0-9]{8,32}$/;
 
 /** Parse an untrusted clock into a Map(author -> seq), dropping bad entries. */
 function parseClock(value) {
@@ -53,6 +58,7 @@ export class Swarm extends Emitter {
   #blobs;
   #records = new Map(); // conn -> per-connection state
   #wanted = new Set(); // authors we want even if we hold nothing of them yet
+  #session = randomId(); // this page load, as peers see it in our hello
   #unsubscribe;
 
   /**
@@ -155,6 +161,7 @@ export class Swarm extends Emitter {
     const record = {
       conn,
       remote: null, // author id, once hello arrives
+      session: null, // the remote's session id, if its hello had one
       all: false, // remote wants every log we hold
       blobs: false, // remote serves images
       interest: new Set(), // authors the remote holds or wants
@@ -179,6 +186,7 @@ export class Swarm extends Emitter {
       all: true, // open replication for now; social-distance sets come later
       have: this.#hello(),
       ...(this.#blobs && typeof conn.sendBlob === 'function' ? { blobs: true } : {}),
+      session: this.#session,
     });
     this.emit('peers');
   }
@@ -247,11 +255,21 @@ export class Swarm extends Emitter {
       return;
     }
 
-    // Two connections to the same identity (e.g. both sides dialed at once):
-    // keep the one initiated by the smaller id. Both sides apply the same rule,
-    // so they close the same connection.
+    // Two connections to the same identity. From two page loads of it (a
+    // reload, a backup restored on a new device, a browser back from a
+    // crash), the older one is almost certainly dead, kept only until WebRTC
+    // notices (~15 s): keep the newcomer. Only this side holds both, so only
+    // this side decides.
+    //
+    // From the same page load (both sides dialed at once), or from a peer too
+    // old to send a session: keep the one initiated by the smaller id. Both
+    // sides hold both connections and apply the same rule, so they close the
+    // same one.
+    const session = typeof frame.session === 'string' && SESSION_RE.test(frame.session) ? frame.session : null;
     const existing = [...this.#records.values()].find((r) => r !== record && r.remote === remote && !r.closed);
-    if (existing) {
+    if (existing && session && existing.session && session !== existing.session) {
+      existing.conn.close();
+    } else if (existing) {
       const winner = me < remote ? me : remote;
       const initiatorOf = (r) => (r.conn.initiator ? me : remote);
       if (initiatorOf(record) !== winner || initiatorOf(existing) === winner) {
@@ -263,6 +281,7 @@ export class Swarm extends Emitter {
 
     clearTimeout(record.helloTimer);
     record.remote = remote;
+    record.session = session;
     record.all = frame.all === true;
     record.blobs = frame.blobs === true;
     this.#learn(record, have);

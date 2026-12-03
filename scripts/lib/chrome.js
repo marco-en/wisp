@@ -155,6 +155,13 @@ export async function launchChrome({ args = [] } = {}) {
         cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile }),
       /** Make this the visible tab: hidden tabs don't render, so IntersectionObserver never fires there. */
       bringToFront: () => cdp.send('Page.bringToFront'),
+      /** Kill the page's renderer, as a crash or a dead phone would: no pagehide, nothing closed politely. */
+      async crash() {
+        const crashed = new Promise((resolve) => cdp.onEvent((msg) => msg.method === 'Inspector.targetCrashed' && resolve()));
+        await cdp.send('Inspector.enable');
+        cdp.send('Page.crash').catch(() => {}); // never answered: the page is gone
+        await Promise.race([crashed, sleep(5_000)]);
+      },
       setColorScheme: (value) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }),
       async close() {
         cdp.close();

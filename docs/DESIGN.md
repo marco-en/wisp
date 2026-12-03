@@ -373,12 +373,16 @@ Mitigations:
 ## 7. Replication (gossip)
 
 - One ordered, reliable data channel per peer; JSON frames.
-- `hello { v, author, all, have: {authorId: latestSeq} }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection.
+- `hello { v, author, all, have: {authorId: latestSeq}, session }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection. `session` is a random id per page load (8–32 letters and digits), used only to resolve duplicate connections; older peers don't send it.
 - Each side sends what the other lacks for authors in the other's set, in ~64 KB batches with backpressure (`bufferedAmountLowThreshold`).
 - New messages are forwarded to all other connected peers; duplicates (already stored) are not forwarded, which ends flooding loops.
 - Gaps: on receiving seq 10 while holding 5, send `want { have: {author: 5} }` (throttled per peer and author).
 - **Multi-hop**: data flows through intermediate peers, so direct connectivity to an author isn't needed.
-- Duplicate connections between the same identities: a deterministic rule (keep the connection initiated by the lexicographically smaller ID) closes the same one on both sides.
+- Duplicate connections between the same identities:
+  - **Different sessions** (the remote reloaded, restored a backup on a new device, or came back from a crash): keep the newcomer. The older connection is almost certainly dead, kept only until WebRTC notices (~15 s); refusing the newcomer would cut the identity off for that long. Only the side holding both connections decides.
+  - **Same session** (both sides dialed at once), or a peer without `session`: a deterministic rule (keep the connection initiated by the lexicographically smaller ID) closes the same one on both sides.
+  - The one cost: an identity live on two devices at once (unsupported, §3.2) takes the connection over from itself whenever either reconnects.
+- **Leaving the page** (`pagehide`) closes every connection, so peers see the tab go at once instead of after the WebRTC timeout. A page restored from the back/forward cache reloads, since nothing in it is running any more.
 
 ### 7.2 Image transfer
 

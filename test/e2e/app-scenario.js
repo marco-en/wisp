@@ -380,8 +380,8 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       });
     }
 
-    // Moving to a new device: alice backs up, closes her tab, and restores in a
-    // fresh profile slot (another browser, as far as the app can tell).
+    // Moving to a new device: alice backs up, her old device dies, and she
+    // restores in a fresh profile slot (another browser, as far as the app can tell).
     const PASSWORD = 'a long backup passphrase';
     let backupBase64;
 
@@ -415,16 +415,9 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         return btoa(bin);
       })()`);
-      await alice.page.close(); // the old device stops writing
-      // Peers notice a vanished tab only when WebRTC gives up on it (~15 s).
-      // Until then they keep that connection and refuse a second one from the
-      // same identity, so a restore in that window connects later. Moving
-      // devices takes longer than that in practice; wait it out here.
-      await bob.go('#/network');
-      await bob.page.waitFor(
-        `![...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === 'Alice' && el.closest('li').querySelector('.badge')?.textContent === 'this browser')`,
-        { message: "bob drops the closed tab's connection", timeout: 30_000 },
-      );
+      // The old device dies without a goodbye: bob keeps its connection open
+      // until WebRTC gives up on it (~15 s), well after the restore below.
+      await alice.page.crash();
     });
 
     await step('the backup restores alice, with her posts and images, on the new device', async () => {
@@ -464,12 +457,28 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alice2.page.waitFor(postLoaded(alice2, 'Photos from Alice', 3), { message: 'own images after restore', timeout: 20_000 });
     });
 
-    await step("alice's next post from the new device continues her log at bob", async () => {
+    await step("alice's next post from the new device continues her log at bob, at once", async () => {
+      // Bob still holds the dead device's connection; the new page load replaces
+      // it, so the two connect directly (not only through Carol).
+      await alice2.go('#/network');
+      await alice2.page.waitFor(
+        `[...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === 'Bob' && el.closest('li').querySelector('.badge')?.textContent === 'this browser')`,
+        { message: 'alice connected to bob directly', timeout: 3_000 },
+      );
       await alice2.go('#/home');
+      await alice2.page.waitFor(`document.querySelector('.composer textarea')`, { message: 'composer' });
       await post(alice2, 'Now posting from my new device');
       await bob.page.bringToFront();
       await bob.go('#/home');
-      await bob.page.waitFor(bob.postExpr('Now posting from my new device'), { message: 'post from the restored identity at bob', timeout: 20_000 });
+      await bob.page.waitFor(bob.postExpr('Now posting from my new device'), { message: 'post from the restored identity at bob', timeout: 5_000 });
+    });
+
+    await step('closing a tab disconnects its peers at once', async () => {
+      const aliceAtBob = `[...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === 'Alice' && el.closest('li').querySelector('.badge')?.textContent === 'this browser')`;
+      await bob.go('#/network');
+      await bob.page.waitFor(aliceAtBob, { message: 'alice connected to bob' });
+      await alice2.page.close();
+      await bob.page.waitFor(`!(${aliceAtBob})`, { message: 'bob sees alice leave', timeout: 3_000 });
     });
   } catch {
     // the failing step is already recorded
