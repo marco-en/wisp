@@ -6,6 +6,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
+import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -18,7 +19,7 @@ import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useNow } from '../state/useEmitter.js';
 import { usePersistentState } from '../state/usePersistentState.js';
-import { timeAgo } from '../lib/format.js';
+import { splitLinks, timeAgo } from '../lib/format.js';
 import { EmptyState } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 import { AuthorLink, FollowIfNot, ShortId } from './people.jsx';
@@ -51,7 +52,7 @@ export function PostCard({ entry }) {
             </Typography>
           </Stack>
           <Typography className="post-text" sx={{ mt: 0.25, mb: 0.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            {body.text}
+            <PostText text={body.text} />
           </Typography>
           <Stack component="footer" direction="row" spacing={1.5} className="post-actions" sx={{ alignItems: 'center' }}>
             <Button
@@ -71,6 +72,19 @@ export function PostCard({ entry }) {
         </Box>
       </CardContent>
     </Card>
+  );
+}
+
+/** Post text with its http(s) URLs made clickable; they open in a new tab. */
+function PostText({ text }) {
+  return splitLinks(text).map((part, i) =>
+    part.href ? (
+      <Link key={i} href={part.href} target="_blank" rel="noopener noreferrer nofollow ugc">
+        {part.text}
+      </Link>
+    ) : (
+      part.text
+    ),
   );
 }
 

@@ -30,6 +30,48 @@ export function hostOf(url) {
   }
 }
 
+const URL_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+const TRAILING_PUNCTUATION = /[.,;:!?'"*_~]$/;
+const CLOSERS = { ')': '(', ']': '[', '}': '{' };
+
+/** Drop punctuation that ends the sentence rather than the URL, and closing brackets without an opener. */
+function trimUrl(raw) {
+  let url = raw;
+  for (;;) {
+    const last = url.at(-1);
+    if (TRAILING_PUNCTUATION.test(last)) {
+      url = url.slice(0, -1);
+    } else if (CLOSERS[last] && url.split(CLOSERS[last]).length < url.split(last).length) {
+      url = url.slice(0, -1);
+    } else {
+      return url;
+    }
+  }
+}
+
+/**
+ * Splits post text into plain strings and links: [{ text }, { text, href }, …].
+ * Only http(s) links are produced, since post text comes from other peers.
+ */
+export function splitLinks(text) {
+  const parts = [];
+  let from = 0;
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const url = trimUrl(match[0]);
+    let href;
+    try {
+      const parsed = new URL(/^www\./i.test(url) ? `https://${url}` : url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') href = parsed.href;
+    } catch {}
+    if (!href) continue;
+    if (match.index > from) parts.push({ text: text.slice(from, match.index) });
+    parts.push({ text: url, href });
+    from = match.index + url.length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from) });
+  return parts;
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
