@@ -12,6 +12,10 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 npm start        # http://localhost:8080
 ```
 
+Opening `index.html` directly from disk doesn't work: browsers won't load JavaScript
+modules from `file://`, so the page stays on "Starting…". Any static server will do
+(`npm start`, `python3 -m http.server 8080`, or static hosting when deployed).
+
 Open http://localhost:8080 and pick a name. To see two people talking on one machine,
 open a second tab with its own identity: http://localhost:8080/?profile=bob. Tabs find
 each other over BroadcastChannel; other machines are found through public WebTorrent

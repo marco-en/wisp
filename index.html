@@ -20,7 +20,16 @@
     <script type="module" src="src/main.js"></script>
   </head>
   <body>
-    <div id="app"><p class="loading">Starting…</p></div>
+    <div id="app">
+      <p class="loading">Starting…</p>
+      <!-- Revealed by CSS after a delay; the app replaces #app once it runs. A
+           module script cannot load from file://, so this must not need JS. -->
+      <p class="loading-hint">
+        If this page stays on “Starting…”, it was probably opened directly from disk
+        (file://), where browsers won’t run it. Serve the folder over HTTP instead,
+        for example with <code>npm start</code>, then open http://localhost:8080.
+      </p>
+    </div>
     <noscript><p class="loading">p2p·social runs entirely in your browser and needs JavaScript.</p></noscript>
   </body>
 </html>

@@ -94,6 +94,27 @@ code {
   color: var(--muted);
 }
 
+/* Shown only if the app hasn't replaced the placeholder after a few seconds. */
+.loading-hint {
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+  text-align: center;
+  color: var(--muted);
+  animation: reveal-hint 0.3s ease-out 4s both;
+}
+
+@keyframes reveal-hint {
+  from {
+    visibility: hidden;
+    opacity: 0;
+  }
+  to {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+
 /* ---------------------------------------------------------------- controls */
 
 button {
