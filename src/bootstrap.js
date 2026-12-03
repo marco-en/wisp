@@ -18,6 +18,7 @@ import { Rooms } from './net/rooms.js';
 import { BlobExchange } from './net/blob-exchange.js';
 import { Media } from './net/media.js';
 import { DEFAULT_TRACKERS } from './net/tracker-signaling.js';
+import { createDeviceService } from './net/pairing.js';
 
 const NAMESPACE = 'p2p-social/v1';
 // imagePrefetch: 'always' | 'unmetered' | 'never' (DESIGN.md §7.2)
@@ -70,7 +71,7 @@ function isMetered() {
 }
 
 /**
- * @returns {Promise<{ store, blobs, swarm, network, rooms, media, backups, identity, settings, saveSettings, profileName }>}
+ * @returns {Promise<{ store, blobs, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
  */
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
@@ -116,6 +117,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
 
   const network = new Network({ swarm, namespace: NAMESPACE, trackers: trackersFrom(params.get('trackers')) });
   const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
+  const devices = createDeviceService({ backend, store, identity, network });
   if (settings.internet) network.enableInternet();
   if (settings.local) network.enableLocal();
   // Leaving the page: stop discovery and close every connection, so peers see
@@ -129,5 +131,5 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // A page restored from the back/forward cache has nothing running: start over.
   window.addEventListener('pageshow', (event) => event.persisted && location.reload());
 
-  return { store, blobs, swarm, network, rooms, media, backups, identity, settings, saveSettings, profileName };
+  return { store, blobs, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
 }

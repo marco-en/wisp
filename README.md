@@ -53,6 +53,9 @@ is enough to find them.
 Identity backup (from milestone 4) is done: the profile section downloads a
 password-encrypted file with your keys, your log and your images, and restores it in
 another browser (also offered on the welcome form).
+Several devices per identity are supported: a new device shows a one-time code on the
+welcome form, the main device enters it, and from then on the new device writes a log
+of its own that everyone sees as yours. The main device can remove a device.
 Next: encrypted direct messages and blocking (the rest of milestone 4).
 
 | Module | Purpose |
@@ -61,12 +64,13 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/bootstrap.js](src/bootstrap.js) | Support checks, one-tab-per-profile lock, storage, identity, networking |
 | [src/ui/](src/ui/) | The interface: React + Material UI (see below) |
 | [src/core/encoding.js](src/core/encoding.js) | base64url, UTF-8, canonical JSON, random ids |
-| [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password encryption, key export/import |
+| [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password and shared-secret encryption, key export/import |
 | [src/core/feed.js](src/core/feed.js) | Message format, per-type body schemas, `createMessage`, `verifyMessage` |
-| [src/core/identity.js](src/core/identity.js) | Keypairs, load-or-create from a backend |
-| [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own log and own images; open, check, restore |
+| [src/core/identity.js](src/core/identity.js) | Keypairs, load-or-create from a backend; on a linked device, the root id it belongs to |
+| [src/core/devices.js](src/core/devices.js) | Which logs belong to which person: `device` links in root logs, removal, `rootOf`, `logsOf` |
+| [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own logs (devices included) and own images; open, check, restore |
 | [src/core/store.js](src/core/store.js) | Append-only logs with serialized writes; `publish`, `ingest`, `clock`, `entries` |
-| [src/core/views.js](src/core/views.js) | Derived state: profiles, follows, followers, likes, feeds |
+| [src/core/views.js](src/core/views.js) | Derived state per person (all their devices): profiles, follows, followers, likes, feeds |
 | [src/core/idb-backend.js](src/core/idb-backend.js) | IndexedDB persistence (browser) |
 | [src/core/memory-backend.js](src/core/memory-backend.js) | In-memory persistence (tests) |
 | [src/net/peer.js](src/net/peer.js) | One WebRTC connection: negotiated data channel, non-trickle ICE, send queue with backpressure |
@@ -74,7 +78,8 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/net/tracker-signaling.js](src/net/tracker-signaling.js) | Discovery through WebTorrent trackers |
 | [src/net/local-signaling.js](src/net/local-signaling.js) | Discovery between tabs of one browser (BroadcastChannel) |
 | [src/net/manual-signaling.js](src/net/manual-signaling.js) | Invite codes: compressed session descriptions to copy/paste |
-| [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; global and per-author rooms, eviction; invite flow |
+| [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; global, per-author and pairing rooms, eviction; invite flow |
+| [src/net/pairing.js](src/net/pairing.js) | Linking a new device: one-time codes, the encrypted pairing exchange, removal |
 | [src/net/rooms.js](src/net/rooms.js) | Which author rooms to be in: own, viewed, followed, recently viewed; budget and grace period |
 
 ## The interface
@@ -85,7 +90,7 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>` |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
 | [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
-| [src/ui/components/](src/ui/components/) | Shared pieces: post card and list, composer, profile form, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and list, composer, profile form, devices and linking, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
 | [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
 
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an

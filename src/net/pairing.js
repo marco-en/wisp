@@ -1,0 +1,374 @@
+// Linking a new device to an identity (DESIGN.md §3.2).
+//
+// The new device shows a one-time code; the person types it on the main
+// device (the one holding the root key). Both look for each other in a
+// pairing room derived from the code, over the trackers and among tabs, and
+// everything they say is encrypted with a key derived from the code. A tracker
+// or anyone else in the room can't read or change a frame, and can't pass for
+// either side.
+//
+// Frames on the connection: { t: 'pair', iv, ct }, ct being AES-256-GCM of
+// JSON { step, from, n, ...fields }. `from` ('main' | 'new') stops a frame from
+// being reflected back to its sender, `n` (0, 1, … per direction) stops one
+// from being replayed or reordered.
+//
+//   main → new   offer  { root, name }          whose device the new one becomes
+//   new  → main  join   { key, name, proof }    its device key, and its signed agreement
+//   main → new   keys   { encryption: { d, x } }  after publishing the device message
+//   main → new   logs   { msgs }                the person's logs, in batches
+//   main → new   done   { count }
+//   new  → main  saved                          the new device stored all of it
+//
+// After `saved` both close the connection. The new device reloads as a device
+// of the identity and from then on replicates like any peer.
+
+import { utf8, fromUtf8, randomBytes } from '../core/encoding.js';
+import {
+  decryptWithKey,
+  encryptWithKey,
+  exportEncryptionKeyPair,
+  exportPublicKey,
+  generateSigningKeyPair,
+  hashB64url,
+  importEncryptionKeyPair,
+  secretKey,
+} from '../core/crypto.js';
+import { LIMITS, isAuthorId, isDeviceProof, signDeviceClaim } from '../core/feed.js';
+import { linkDevices } from '../core/devices.js';
+import { saveIdentity } from '../core/identity.js';
+import { PAIRING_TOPIC_PREFIX } from './network.js';
+
+// Crockford's base32: no I, L, O or U, so a code read aloud or retyped survives.
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+export const CODE_LENGTH = 20; // 100 bits
+export const PAIRING_TIMEOUT_MS = 10 * 60_000;
+const STEP_TIMEOUT_MS = 60_000;
+const MAX_FRAME_CHARS = 512 * 1024;
+const MAX_BATCH_CHARS = 64 * 1024;
+const MAX_MESSAGES = 1_000_000;
+
+/** A pairing problem, with a message meant for the person using the app. */
+export class PairingError extends Error {}
+
+/** A new random code: CODE_LENGTH characters of CODE_ALPHABET. */
+export function newPairingCode() {
+  return [...randomBytes(CODE_LENGTH)].map((b) => CODE_ALPHABET[b & 31]).join('');
+}
+
+/** A code as typed (any case, spaces and dashes, O for 0, I or L for 1) in canonical form, or null. */
+export function normalizePairingCode(input) {
+  if (typeof input !== 'string') return null;
+  const code = input
+    .toUpperCase()
+    .replace(/[\s-]/g, '')
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1');
+  return code.length === CODE_LENGTH && [...code].every((c) => CODE_ALPHABET.includes(c)) ? code : null;
+}
+
+/** For display: groups of five, e.g. "7K2QD-…". */
+export const formatPairingCode = (code) => code.match(/.{1,5}/g).join('-');
+
+/** The room and the frame key a code stands for. */
+export async function pairingSecrets(code) {
+  const topic = PAIRING_TOPIC_PREFIX + (await hashB64url(utf8(`wisp/pair/room/${code}`))).slice(0, 22);
+  const key = await secretKey(utf8(code), utf8('wisp/pair/v1'), utf8('frames'));
+  return { topic, key };
+}
+
+/** One side of the encrypted conversation on one connection. */
+class PairChannel {
+  #conn;
+  #key;
+  #role;
+  #sent = 0;
+  #received = 0;
+  #queue = Promise.resolve();
+  #inbox = [];
+  #waiter = null;
+  #failure = null;
+  #off = [];
+
+  constructor(conn, key, role) {
+    this.#conn = conn;
+    this.#key = key;
+    this.#role = role;
+    this.#off.push(
+      conn.on('message', (data) => {
+        this.#queue = this.#queue.then(() => this.#onData(data));
+      }),
+      conn.on('close', () => this.#fail(new PairingError('The connection to the other device closed.'))),
+    );
+  }
+
+  async send(step, fields = {}) {
+    const plain = utf8(JSON.stringify({ ...fields, step, from: this.#role, n: this.#sent++ }));
+    this.#conn.send(JSON.stringify({ t: 'pair', ...(await encryptWithKey(this.#key, plain)) }));
+  }
+
+  /** The next frame, which must be one of `steps`. */
+  next(steps, timeout = STEP_TIMEOUT_MS) {
+    if (this.#failure) return Promise.reject(this.#failure);
+    const frame = this.#inbox.shift();
+    if (frame) return Promise.resolve(this.#expect(frame, steps));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.#fail(new PairingError('The other device stopped answering.')), timeout);
+      this.#waiter = {
+        resolve: (f) => {
+          clearTimeout(timer);
+          try {
+            resolve(this.#expect(f, steps));
+          } catch (err) {
+            reject(err);
+          }
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      };
+    });
+  }
+
+  close() {
+    for (const off of this.#off) off();
+    this.#conn.close();
+  }
+
+  /** Resolves when the other side closes the connection, or after `timeout` ms. */
+  closedByOther(timeout) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, timeout);
+      this.#off.push(
+        this.#conn.on('close', () => {
+          clearTimeout(timer);
+          resolve();
+        }),
+      );
+    });
+  }
+
+  #expect(frame, steps) {
+    if (![steps].flat().includes(frame.step)) throw new PairingError('The other device sent something unexpected.');
+    return frame;
+  }
+
+  async #onData(data) {
+    if (this.#failure) return;
+    let frame;
+    try {
+      if (typeof data !== 'string' || data.length > MAX_FRAME_CHARS) throw new Error('bad frame');
+      const outer = JSON.parse(data);
+      if (outer?.t !== 'pair') throw new Error('not a pairing frame');
+      frame = JSON.parse(fromUtf8(await decryptWithKey(this.#key, outer)));
+    } catch {
+      // Not encrypted with this code: someone else in the room, or junk.
+      return this.#fail(new PairingError('The other device doesn’t have this code.'));
+    }
+    if (frame === null || typeof frame !== 'object' || frame.from === this.#role || frame.n !== this.#received++) {
+      return this.#fail(new PairingError('The other device sent something unexpected.'));
+    }
+    if (this.#waiter) {
+      const waiter = this.#waiter;
+      this.#waiter = null;
+      waiter.resolve(frame);
+    } else this.#inbox.push(frame);
+  }
+
+  #fail(err) {
+    if (this.#failure) return;
+    this.#failure = err;
+    const waiter = this.#waiter;
+    this.#waiter = null;
+    waiter?.reject(err);
+    this.close();
+  }
+}
+
+const cleanName = (name, fallback) => (typeof name === 'string' && name.trim() ? name.trim().slice(0, LIMITS.nameLength) : fallback);
+
+/**
+ * The main device's side, on one connection: link the device at the other
+ * end and send it what it needs. Returns { key, name } of the new device.
+ */
+export async function pairAsMain(channel, { identity, store, name }) {
+  if (!identity.isRoot) throw new PairingError('Devices are added on your main device.');
+  await channel.send('offer', { root: identity.id, name: name ?? null });
+
+  const join = await channel.next('join');
+  const key = join.key;
+  if (!isAuthorId(key) || key === identity.id || !(await isDeviceProof(key, join.proof, identity.id))) {
+    throw new PairingError('The other device sent an invalid key.');
+  }
+  const deviceName = cleanName(join.name, 'Device');
+  const known = linkDevices(store).device(key);
+  if (known && known.root !== identity.id) throw new PairingError('That device belongs to another identity.');
+  if (known && !known.active) throw new PairingError('That device was removed from your identity. Link it again with a new code from its welcome page.');
+  if (!known) await store.publish(identity, 'device', { key, name: deviceName, active: true, proof: join.proof });
+
+  await channel.send('keys', { encryption: await exportEncryptionKeyPair(identity.keyPairs.encryption) });
+  const msgs = linkDevices(store)
+    .logsOf(identity.id)
+    .flatMap((author) => store.entries(author).map((entry) => entry.msg));
+  let batch = [];
+  let size = 0;
+  for (const msg of msgs) {
+    const length = JSON.stringify(msg).length;
+    if (batch.length && size + length > MAX_BATCH_CHARS) {
+      await channel.send('logs', { msgs: batch });
+      batch = [];
+      size = 0;
+    }
+    batch.push(msg);
+    size += length;
+  }
+  if (batch.length) await channel.send('logs', { msgs: batch });
+  await channel.send('done', { count: msgs.length });
+  await channel.next('saved');
+  return { key, name: deviceName };
+}
+
+/**
+ * The new device's side, on one connection. `save({ root, keyPairs, msgs })`
+ * stores what arrived; when it resolves, the main device is told.
+ * Returns { root, name } of the identity joined.
+ */
+export async function pairAsNew(channel, { signing, name, save }) {
+  const offer = await channel.next('offer');
+  const key = await exportPublicKey(signing.publicKey);
+  if (!isAuthorId(offer.root) || offer.root === key) throw new PairingError('The other device sent an invalid identity.');
+  await channel.send('join', { key, name, proof: await signDeviceClaim(signing.privateKey, offer.root) });
+
+  let encryption;
+  try {
+    encryption = await importEncryptionKeyPair((await channel.next('keys')).encryption);
+  } catch (err) {
+    throw err instanceof PairingError ? err : new PairingError('The other device sent an invalid key.');
+  }
+  const msgs = [];
+  for (;;) {
+    const frame = await channel.next(['logs', 'done']);
+    if (frame.step === 'done') {
+      if (frame.count !== msgs.length) throw new PairingError('Not everything arrived from the other device.');
+      break;
+    }
+    if (!Array.isArray(frame.msgs) || msgs.length + frame.msgs.length > MAX_MESSAGES) throw new PairingError('The other device sent something unexpected.');
+    msgs.push(...frame.msgs);
+  }
+  await save({ root: offer.root, keyPairs: { signing, encryption, root: offer.root }, msgs });
+  await channel.send('saved');
+  // Closing now could drop `saved` on its way out: the main device closes once it has it.
+  await channel.closedByOther(3_000);
+  return { root: offer.root, name: typeof offer.name === 'string' ? offer.name : null };
+}
+
+/**
+ * Store what a new device received, then make it a device of the identity
+ * from the next start. Refuses if the logs don't link this device, or if the
+ * encryption key isn't the one the identity's profile publishes.
+ */
+export async function saveLinkedDevice({ backend, store }, { root, keyPairs, msgs }) {
+  const results = await store.ingestMany(msgs);
+  if (results.some((r) => r.status !== 'added' && r.status !== 'duplicate')) {
+    throw new PairingError('Some of what the other device sent was invalid.');
+  }
+  const key = await exportPublicKey(keyPairs.signing.publicKey);
+  const link = linkDevices(store).device(key);
+  if (link?.root !== root || !link.active) throw new PairingError('The other device didn’t link this one.');
+  const profile = store.entries(root).findLast((entry) => entry.msg.type === 'profile');
+  if (profile && profile.msg.body.enc !== (await exportPublicKey(keyPairs.encryption.publicKey))) {
+    throw new PairingError('The other device sent a key that doesn’t match its profile.');
+  }
+  await saveIdentity(backend, keyPairs);
+}
+
+/**
+ * Wait in the pairing room of `code` for the other device, and run `pair`
+ * (channel) => result on each connection that opens there until one succeeds.
+ * A connection from someone without the code just fails. Rejects with a
+ * PairingError on `timeout`, or when `signal` aborts.
+ */
+export async function meet({ network, code, role, pair, signal, timeout = PAIRING_TIMEOUT_MS }) {
+  const { topic, key } = await pairingSecrets(code);
+  if (signal?.aborted) throw new PairingError('Cancelled.');
+  return new Promise((resolve, reject) => {
+    const channels = new Set();
+    let lastError = null;
+    let finished = false;
+    const finish = (err, value) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      off();
+      signal?.removeEventListener('abort', onAbort);
+      network.leavePairing(topic);
+      for (const channel of channels) channel.close();
+      if (err) reject(err);
+      else resolve(value);
+    };
+    const onAbort = () => finish(new PairingError('Cancelled.'));
+    const timer = setTimeout(
+      () => finish(lastError ?? new PairingError('No device answered. Check the code, and that both devices are online.')),
+      timeout,
+    );
+    signal?.addEventListener('abort', onAbort);
+    const off = network.on('pairing', async (peer, t) => {
+      if (t !== topic) return; // another pairing's
+      if (finished) return peer.close();
+      const channel = new PairChannel(peer, key, role);
+      channels.add(channel);
+      try {
+        const value = await pair(channel);
+        channels.delete(channel);
+        channel.close();
+        finish(null, value);
+      } catch (err) {
+        channels.delete(channel);
+        channel.close();
+        lastError = err instanceof PairingError ? err : new PairingError(`Linking failed: ${err?.message ?? err}`);
+        console.warn('pairing attempt failed', err);
+      }
+    });
+    if (!network.joinPairing(topic)) finish(new PairingError('Turn on Internet or Tabs connections (Network section) to link a device.'));
+  });
+}
+
+/** Devices of the identity of one browser profile, as the interface uses them. */
+export function createDeviceService({ backend, store, identity, network }) {
+  return {
+    /**
+     * New device: create this device's key and a code to show. `done`
+     * resolves with { root, name } once linked; reload the page then.
+     */
+    link(name) {
+      const code = newPairingCode();
+      const controller = new AbortController();
+      const done = generateSigningKeyPair().then((signing) =>
+        meet({
+          network,
+          code,
+          role: 'new',
+          signal: controller.signal,
+          pair: (channel) => pairAsNew(channel, { signing, name: cleanName(name, 'Device'), save: (data) => saveLinkedDevice({ backend, store }, data) }),
+        }),
+      );
+      return { code, done, cancel: () => controller.abort() };
+    },
+
+    /** Main device: link the device showing `code`. Resolves with { key, name }. */
+    add(code, { signal } = {}) {
+      if (!identity.isRoot) return Promise.reject(new PairingError('Devices are added on your main device.'));
+      const normalized = normalizePairingCode(code);
+      if (!normalized) return Promise.reject(new PairingError(`A code has ${CODE_LENGTH} letters and digits.`));
+      const name = store.entries(identity.id).findLast((entry) => entry.msg.type === 'profile')?.msg.body.name ?? null;
+      return meet({ network, code: normalized, role: 'main', signal, pair: (channel) => pairAsMain(channel, { identity, store, name }) });
+    },
+
+    /** Main device: stop counting a device's messages after the last one this browser holds. */
+    async remove(key) {
+      const device = linkDevices(store).device(key);
+      if (!identity.isRoot || device?.root !== identity.id || !device.active) return;
+      await store.publish(identity, 'device', { key, name: device.name, active: false, upTo: store.latest(key)?.seq ?? 0 });
+    },
+  };
+}

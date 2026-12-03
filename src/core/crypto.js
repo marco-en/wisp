@@ -33,16 +33,53 @@ export async function exportPublicKey(key) {
   return b64url(await subtle.exportKey('raw', key));
 }
 
+const exportHalves = async (privateKey) => {
+  const { d, x } = await subtle.exportKey('jwk', privateKey);
+  return { d, x };
+};
+
 /**
  * Both keypairs of an identity as { signing: { d, x }, encryption: { d, x } }:
  * the private (d) and public (x) halves as base64url, as in a JWK. For backups.
  */
 export async function exportKeyPairs({ signing, encryption }) {
-  const halves = async (privateKey) => {
-    const { d, x } = await subtle.exportKey('jwk', privateKey);
-    return { d, x };
+  return { signing: await exportHalves(signing.privateKey), encryption: await exportHalves(encryption.privateKey) };
+}
+
+/** The X25519 keypair alone as { d, x }: a new device of the identity gets it when linked (DESIGN.md §3.2). */
+export const exportEncryptionKeyPair = (pair) => exportHalves(pair.privateKey);
+
+const jwk = (crv, { d, x }, withPrivate) => ({ kty: 'OKP', crv, x, ...(withPrivate && { d }) });
+const checkHalves = (half) => {
+  if (!isB64url(half?.d, PUBLIC_KEY_LENGTH) || !isB64url(half?.x, PUBLIC_KEY_LENGTH)) throw new Error('malformed key');
+};
+
+async function importSigningPair(half) {
+  checkHalves(half);
+  const pair = {
+    privateKey: await subtle.importKey('jwk', jwk('Ed25519', half, true), ED25519, true, ['sign']),
+    publicKey: await subtle.importKey('jwk', jwk('Ed25519', half, false), ED25519, true, ['verify']),
   };
-  return { signing: await halves(signing.privateKey), encryption: await halves(encryption.privateKey) };
+  // WebCrypto does not promise to check that d and x belong together; a
+  // mismatch would sign messages nobody can verify, or miss our own DMs.
+  const probe = randomBytes(32);
+  const sig = await subtle.sign(ED25519, pair.privateKey, probe);
+  if (!(await subtle.verify(ED25519, pair.publicKey, sig, probe))) throw new Error('signing keys do not match');
+  return pair;
+}
+
+/** The inverse of exportEncryptionKeyPair. Throws if malformed or if the halves don't belong together. */
+export async function importEncryptionKeyPair(half) {
+  checkHalves(half);
+  const pair = {
+    privateKey: await subtle.importKey('jwk', jwk('X25519', half, true), X25519, true, ['deriveBits']),
+    publicKey: await subtle.importKey('jwk', jwk('X25519', half, false), X25519, true, []),
+  };
+  const other = await subtle.generateKey(X25519, false, ['deriveBits']);
+  const ours = await subtle.deriveBits({ name: 'X25519', public: other.publicKey }, pair.privateKey, 256);
+  const theirs = await subtle.deriveBits({ name: 'X25519', public: pair.publicKey }, other.privateKey, 256);
+  if (b64url(ours) !== b64url(theirs)) throw new Error('encryption keys do not match');
+  return pair;
 }
 
 /**
@@ -51,31 +88,9 @@ export async function exportKeyPairs({ signing, encryption }) {
  * or a private key does not belong to its public key.
  */
 export async function importKeyPairs({ signing, encryption } = {}) {
-  for (const half of [signing, encryption]) {
-    if (!isB64url(half?.d, PUBLIC_KEY_LENGTH) || !isB64url(half?.x, PUBLIC_KEY_LENGTH)) throw new Error('malformed key');
-  }
-  const jwk = (crv, { d, x }, withPrivate) => ({ kty: 'OKP', crv, x, ...(withPrivate && { d }) });
-  const pairs = {
-    signing: {
-      privateKey: await subtle.importKey('jwk', jwk('Ed25519', signing, true), ED25519, true, ['sign']),
-      publicKey: await subtle.importKey('jwk', jwk('Ed25519', signing, false), ED25519, true, ['verify']),
-    },
-    encryption: {
-      privateKey: await subtle.importKey('jwk', jwk('X25519', encryption, true), X25519, true, ['deriveBits']),
-      publicKey: await subtle.importKey('jwk', jwk('X25519', encryption, false), X25519, true, []),
-    },
-  };
-
-  // WebCrypto does not promise to check that d and x belong together; a
-  // mismatch would sign messages nobody can verify, or miss our own DMs.
-  const probe = randomBytes(32);
-  const sig = await subtle.sign(ED25519, pairs.signing.privateKey, probe);
-  if (!(await subtle.verify(ED25519, pairs.signing.publicKey, sig, probe))) throw new Error('signing keys do not match');
-  const other = await subtle.generateKey(X25519, false, ['deriveBits']);
-  const ours = await subtle.deriveBits({ name: 'X25519', public: other.publicKey }, pairs.encryption.privateKey, 256);
-  const theirs = await subtle.deriveBits({ name: 'X25519', public: pairs.encryption.publicKey }, other.privateKey, 256);
-  if (b64url(ours) !== b64url(theirs)) throw new Error('encryption keys do not match');
-  return pairs;
+  checkHalves(signing);
+  checkHalves(encryption);
+  return { signing: await importSigningPair(signing), encryption: await importEncryptionKeyPair(encryption) };
 }
 
 // ---------------------------------------------------------------- hashing
@@ -209,6 +224,29 @@ export async function open(privateKey, publicKey, box) {
     }
   }
   return null;
+}
+
+// ---------------------------------------------------------------- shared-secret encryption
+
+/**
+ * An AES-256-GCM key derived with HKDF-SHA256 from a secret that is already
+ * hard to guess (not a password: there is no work factor).
+ */
+export async function secretKey(secret, salt, info) {
+  const ikm = await subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
+  return subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt, info }, ikm, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+/** Encrypt bytes under an AES-GCM key: { iv, ct } as base64url. */
+export async function encryptWithKey(key, plaintext) {
+  const iv = randomBytes(12);
+  return { iv: b64url(iv), ct: b64url(await subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext)) };
+}
+
+/** Inverse of encryptWithKey. Throws if the key is wrong or the box was tampered with. */
+export async function decryptWithKey(key, box) {
+  if (!isB64url(box?.iv, 16) || !isB64url(box?.ct)) throw new Error('malformed encrypted data');
+  return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromB64url(box.iv) }, key, fromB64url(box.ct)));
 }
 
 // ---------------------------------------------------------------- password encryption

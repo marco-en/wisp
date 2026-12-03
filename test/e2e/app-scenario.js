@@ -38,6 +38,7 @@ async function createProfile(u, name, bio) {
 }
 
 async function post(u, text) {
+  await u.page.waitFor(`document.querySelector('.composer textarea')`, { message: 'composer' }); // just after a route change it may not be there yet
   await u.fill('.composer textarea', text);
   await u.click('.composer button[type=submit]');
   await u.page.waitFor(u.postExpr(text), { message: `own post "${text}"` });
@@ -59,7 +60,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   const shot = async (page, name) => screenshotDir && page.screenshot(path.join(screenshotDir, `${name}.png`));
   const appUrl = (profile) => `${base}/?profile=${profile}&trackers=${encodeURIComponent(trackerUrl)}`;
 
-  let alice, alice2, bob, carol, aliceId;
+  let alice, alice2, alicePhone, bob, carol, aliceId;
   try {
     await step('alice creates a profile and posts', async () => {
       alice = ui(await chrome.openPage(appUrl('alice')));
@@ -383,6 +384,11 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
     // Moving to a new device: alice backs up, her old device dies, and she
     // restores in a fresh profile slot (another browser, as far as the app can tell).
     const PASSWORD = 'a long backup passphrase';
+    // A connection between two of the tabs, found among tabs or through the
+    // mock tracker: either way direct, not relayed by another peer. Both kinds
+    // can exist for a moment; the swarm keeps one of them.
+    const connectedDirectly = (name) =>
+      `[...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === ${js(name)} && ['this browser', 'internet'].includes(el.closest('li').querySelector('.badge')?.textContent))`;
     let backupBase64;
 
     await step('alice downloads a password-protected backup', async () => {
@@ -449,8 +455,11 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alice2.click('.restore-dialog .restore-confirm');
 
       // The page reloads with the restored identity.
-      await alice2.page.waitFor(`document.querySelector('.me-name')?.textContent === 'Alice' && location.hash === '#/me'`, { message: 'restored as alice' });
-      await alice2.page.waitFor(`document.querySelector('.toast')?.textContent.includes('restored')`, { message: 'restored notice' });
+      // One wait for both: the notice hides after 4 s.
+      await alice2.page.waitFor(
+        `document.querySelector('.me-name')?.textContent === 'Alice' && location.hash === '#/me' && document.querySelector('.toast')?.textContent.includes('restored')`,
+        { message: 'restored as alice, with a notice' },
+      );
       if ((await alice2.text('.full-id')) !== aliceId) throw new Error('restored a different id');
       await alice2.page.waitFor(`document.querySelector('.backup-status')?.textContent.includes('up to date')`, { message: 'the restored backup counts' });
       await alice2.page.bringToFront();
@@ -461,10 +470,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       // Bob still holds the dead device's connection; the new page load replaces
       // it, so the two connect directly (not only through Carol).
       await alice2.go('#/network');
-      await alice2.page.waitFor(
-        `[...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === 'Bob' && el.closest('li').querySelector('.badge')?.textContent === 'this browser')`,
-        { message: 'alice connected to bob directly', timeout: 3_000 },
-      );
+      await alice2.page.waitFor(connectedDirectly('Bob'), { message: 'alice connected to bob directly', timeout: 3_000 });
       await alice2.go('#/home');
       await alice2.page.waitFor(`document.querySelector('.composer textarea')`, { message: 'composer' });
       await post(alice2, 'Now posting from my new device');
@@ -473,8 +479,74 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await bob.page.waitFor(bob.postExpr('Now posting from my new device'), { message: 'post from the restored identity at bob', timeout: 5_000 });
     });
 
+    // A second device: alice's phone links to her (restored) main device.
+    await step("alice links her phone: it shows a code, her main device enters it", async () => {
+      alicePhone = ui(await chrome.openPage(appUrl('alicephone')));
+      if (screenshotDir) await alicePhone.page.setColorScheme('light');
+      await alicePhone.page.waitFor(`document.querySelector('.welcome .link-open')`, { message: 'link offered on the welcome form' });
+      await alicePhone.click('.welcome .link-open');
+      await alicePhone.page.waitFor(`document.querySelector('.link-dialog input[name=device-name]')?.value`, { message: 'device name prefilled' });
+      await alicePhone.fill('.link-dialog input[name=device-name]', 'Test phone');
+      await alicePhone.click('.link-dialog .link-start');
+      await alicePhone.page.waitFor(`/^\\w{5}-\\w{5}-\\w{5}-\\w{5}$/.test(document.querySelector('.link-code')?.textContent)`, { message: 'pairing code shown' });
+      if (screenshotDir) await new Promise((r) => setTimeout(r, 400)); // let the dialog finish fading in
+      await shot(alicePhone.page, '14-link');
+      const code = await alicePhone.text('.link-code');
+
+      await alice2.page.bringToFront();
+      await alice2.go('#/me');
+      await alice2.page.waitFor(`document.querySelector('.devices .device-add')`, { message: 'add a device' });
+      await alice2.click('.devices .device-add');
+      await alice2.page.waitFor(`document.querySelector('.device-add-dialog input[name=code]')`, { message: 'add dialog' });
+      await alice2.fill('.device-add-dialog input[name=code]', code.toLowerCase());
+      await alice2.click('.device-add-dialog .device-add-submit');
+      await alice2.page.waitFor(`document.querySelector('.toast')?.textContent.includes('Test phone is now one of your devices')`, {
+        message: 'linked at the main device',
+        timeout: 30_000,
+      });
+      await alice2.page.waitFor(`[...document.querySelectorAll('.devices .device-name')].some((el) => el.textContent === 'Test phone')`, { message: 'phone listed' });
+
+      // The phone reloads as Alice.
+      await alicePhone.page.waitFor(
+        `document.querySelector('.me-name')?.textContent === 'Alice' && location.hash === '#/me' && document.querySelector('.toast')?.textContent.includes('now one of your devices')`,
+        { message: 'the phone is alice, with a notice', timeout: 15_000 },
+      );
+      if ((await alicePhone.text('.full-id')) !== aliceId) throw new Error('the phone shows a different id');
+      await alicePhone.page.waitFor(`document.querySelector('.profile-form.linked .profile-name')?.textContent === 'Alice'`, { message: 'read-only profile' });
+      await alicePhone.page.waitFor(`[...document.querySelectorAll('.devices .device')].some((li) => li.textContent.includes('Test phone') && li.textContent.includes('This device'))`, {
+        message: 'phone knows it is the phone',
+      });
+      if (await alicePhone.page.evaluate(`!!document.querySelector('.backup .backup-open')`)) throw new Error('a linked device offers backups');
+      await shot(alicePhone.page, '15-devices');
+    });
+
+    await step('a post from the phone shows as alice at bob', async () => {
+      await alicePhone.go('#/home');
+      await alicePhone.page.waitFor(`document.querySelector('.composer textarea')`, { message: 'composer on the phone' });
+      await post(alicePhone, 'Posted from my phone');
+      await bob.page.bringToFront();
+      await bob.go('#/home'); // bob follows alice: the phone's post is in his home feed
+      await bob.page.waitFor(bob.postExpr('Posted from my phone'), { message: "the phone's post at bob", timeout: 20_000 });
+      const by = await bob.page.evaluate(bob.postExpr('Posted from my phone', `.querySelector('.author').textContent`));
+      if (by !== 'Alice') throw new Error(`shown as by ${by}`);
+      await alice2.page.waitFor(alice2.postExpr('Posted from my phone'), { message: "the phone's post on the main device", timeout: 20_000 });
+    });
+
+    await step('alice removes the phone, and it knows', async () => {
+      await alice2.page.bringToFront();
+      await alice2.go('#/me');
+      await alice2.click('.devices .device-remove');
+      await alice2.page.waitFor(`document.querySelector('.device-remove-dialog .device-remove-confirm')`, { message: 'remove dialog' });
+      await alice2.click('.device-remove-dialog .device-remove-confirm');
+      await alice2.page.waitFor(`document.querySelector('.toast')?.textContent.includes('Test phone was removed')`, { message: 'removed' });
+      await alice2.page.waitFor(`![...document.querySelectorAll('.devices .device-name')].some((el) => el.textContent === 'Test phone')`, { message: 'phone no longer listed' });
+      await alicePhone.go('#/me');
+      await alicePhone.page.waitFor(`document.querySelector('.device-removed')`, { message: 'the phone sees it was removed', timeout: 20_000 });
+      await alicePhone.page.close();
+    });
+
     await step('closing a tab disconnects its peers at once', async () => {
-      const aliceAtBob = `[...document.querySelectorAll('.status-list li .author')].some((el) => el.textContent === 'Alice' && el.closest('li').querySelector('.badge')?.textContent === 'this browser')`;
+      const aliceAtBob = connectedDirectly('Alice');
       await bob.go('#/network');
       await bob.page.waitFor(aliceAtBob, { message: 'alice connected to bob' });
       await alice2.page.close();
@@ -483,7 +555,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   } catch {
     // the failing step is already recorded
   }
-  const errors = [...(alice?.page.errors ?? []), ...(alice2?.page.errors ?? []), ...(bob?.page.errors ?? []), ...(carol?.errors ?? [])];
+  const errors = [alice, alice2, alicePhone, bob].flatMap((u) => u?.page.errors ?? []).concat(carol?.errors ?? []);
   if (errors.length) results.push({ name: 'no page errors', ok: false, error: errors.join('\n') });
   return results;
 }

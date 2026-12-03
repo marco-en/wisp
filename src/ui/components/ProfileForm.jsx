@@ -1,4 +1,6 @@
 // Edit your profile; with `welcome`, the onboarding form shown before you have one.
+// On a linked device the profile is read-only: it lives in the root log, which
+// only the main device writes (DESIGN.md §3.2).
 
 import { useState } from 'react';
 import Button from '@mui/material/Button';
@@ -13,6 +15,7 @@ import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useToast } from '../state/toast.jsx';
 import { RestoreDialog } from './Backup.jsx';
+import { LinkDeviceDialog } from './Devices.jsx';
 
 export function ProfileForm({ welcome = false }) {
   const { identity } = useServices();
@@ -24,6 +27,9 @@ export function ProfileForm({ welcome = false }) {
   const [bio, setBio] = useState(current?.bio ?? '');
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [linking, setLinking] = useState(false);
+
+  if (!identity.isRoot) return <LinkedProfile name={current?.name} bio={current?.bio} />;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -78,9 +84,14 @@ export function ProfileForm({ welcome = false }) {
           />
           <Stack direction="row" spacing={1} useFlexGap sx={{ justifyContent: 'flex-end', flexWrap: 'wrap' }}>
             {welcome && (
-              <Button className="restore-open" onClick={() => setRestoring(true)}>
-                Restore from a backup
-              </Button>
+              <>
+                <Button className="link-open" onClick={() => setLinking(true)}>
+                  Link to an existing account
+                </Button>
+                <Button className="restore-open" onClick={() => setRestoring(true)}>
+                  Restore from a backup
+                </Button>
+              </>
             )}
             <Button type="submit" variant="contained" disabled={busy}>
               {welcome ? 'Create profile' : 'Save'}
@@ -89,6 +100,27 @@ export function ProfileForm({ welcome = false }) {
         </Stack>
       </CardContent>
       {restoring && <RestoreDialog onClose={() => setRestoring(false)} />}
+      {linking && <LinkDeviceDialog onClose={() => setLinking(false)} />}
+    </Card>
+  );
+}
+
+/** Your profile as shown on a linked device, where it can't be edited. */
+function LinkedProfile({ name, bio }) {
+  return (
+    <Card className="card profile-form linked">
+      <CardContent>
+        <Typography variant="h2" component="h2" sx={{ mb: 1 }}>
+          Your profile
+        </Typography>
+        <Typography className="profile-name" sx={{ fontWeight: 600 }}>
+          {name ?? 'No profile yet'}
+        </Typography>
+        {bio && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{bio}</Typography>}
+        <Typography color="text.secondary" variant="body2" sx={{ mt: 1 }}>
+          Edit your profile on your main device.
+        </Typography>
+      </CardContent>
     </Card>
   );
 }

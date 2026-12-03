@@ -22,6 +22,28 @@ export function hueOf(id) {
 /** The first character of a name (whole emoji included), upper-cased; '?' without a name. */
 export const initialOf = (name) => (name?.trim() ? Array.from(name.trim())[0].toUpperCase() : '?');
 
+/** A default name for this device, from its user agent: "Firefox on Android", "Safari on iPhone"… */
+export function deviceNameFrom(userAgent = '') {
+  const browser = [
+    [/Edg\//, 'Edge'],
+    [/OPR\//, 'Opera'],
+    [/Firefox\/|FxiOS/, 'Firefox'],
+    [/Chrome\/|CriOS/, 'Chrome'],
+    [/Safari\//, 'Safari'],
+  ].find(([re]) => re.test(userAgent))?.[1];
+  const system = [
+    [/iPhone/, 'iPhone'],
+    [/iPad/, 'iPad'],
+    [/Android/, 'Android'],
+    [/CrOS/, 'ChromeOS'],
+    [/Mac OS X|Macintosh/, 'Mac'],
+    [/Windows/, 'Windows'],
+    [/Linux/, 'Linux'],
+  ].find(([re]) => re.test(userAgent))?.[1];
+  if (browser && system) return `${browser} on ${system}`;
+  return browser ?? system ?? 'New device';
+}
+
 export function hostOf(url) {
   try {
     return new URL(url).host;

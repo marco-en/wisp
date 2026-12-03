@@ -80,10 +80,10 @@ export class Store extends Emitter {
 
   // ------------------------------------------------------------ writes
 
-  /** Create, sign and append a message to `identity`'s own log. */
+  /** Create, sign and append a message to the log `identity` writes (identity.author). */
   publish(identity, type, body, options) {
     return this.#serial(async () => {
-      const entry = { ...(await createMessage(identity, this.latest(identity.id), type, body, options)), receivedAt: Date.now() };
+      const entry = { ...(await createMessage(identity, this.latest(identity.author), type, body, options)), receivedAt: Date.now() };
       await this.#backend.putMessage(entry);
       this.#index(entry);
       this.emit('message', entry, { local: true });

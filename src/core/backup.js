@@ -13,7 +13,8 @@
 //   u32 length + manifest JSON, then each blob's bytes in manifest order
 // Manifest:
 //   { v: 1, createdAt, id, keys: { signing: { d, x }, encryption: { d, x } },
-//     messages: [msg, …],          the own log, seq 1 to the latest
+//     messages: [msg, …],          the own logs, each seq 1 to the latest: the root
+//                                  log, then each device log it lists (§3.2)
 //     blobs: [{ hash, bytes }, …] } every image version the log references and this browser holds
 //
 // Lengths are big-endian. Images stay binary: base64 inside JSON would make
@@ -24,6 +25,7 @@ import { HASH_LENGTH, PBKDF2_ITERATIONS, decryptBytesWithPassword, encryptBytesW
 import { identityFromKeyPairs, saveIdentity } from './identity.js';
 import { imagesOf, variantsOf } from './images.js';
 import { isAuthorId } from './feed.js';
+import { linkDevices } from './devices.js';
 
 const MAGIC = 'WISPBAK1';
 const VERSION = 1;
@@ -66,13 +68,16 @@ function imageHashes(messages) {
 }
 
 /**
- * Write a backup of `identity`: its keys, its log from `store`, and the images
- * the log references that `blobs` holds.
+ * Write a backup of `identity`: its keys, its logs from `store` (the root log
+ * and its devices' logs), and the images they reference that `blobs` holds.
+ * Only the main device holds the root key, so only it makes backups.
  *
  * @returns {Promise<{ bytes: Uint8Array, createdAt: number, seq: number, images: number, missingImages: number }>}
+ *   seq: messages in the backup, all logs together (see messageCount);
  *   missingImages: referenced images this browser doesn't hold, left out.
  */
 export async function createBackup({ identity, store, blobs = null, password, iterations = PBKDF2_ITERATIONS, now = Date.now() }) {
+  if (!identity.isRoot) throw new BackupError('Backups are made on your main device: this device doesn’t hold your main key.');
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
     throw new BackupError(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
@@ -83,7 +88,9 @@ export async function createBackup({ identity, store, blobs = null, password, it
     throw new BackupError("This browser won't export your keys, so they can't be backed up.");
   }
 
-  const messages = store.entries(identity.id).map((entry) => entry.msg);
+  const messages = linkDevices(store)
+    .logsOf(identity.id)
+    .flatMap((author) => store.entries(author).map((entry) => entry.msg));
   const manifestBlobs = [];
   const parts = [];
   let missingImages = 0;
@@ -141,12 +148,17 @@ export async function openBackup(file, password) {
     throw new BackupError('This backup was made by a newer version of Wisp. Update this page (reload it) and try again.');
   }
   const { id, createdAt, keys, messages, blobs } = manifest ?? {};
+  // The root log, and the logs of the devices it lists.
+  const authors = new Set([id]);
+  if (Array.isArray(messages)) {
+    for (const msg of messages) if (msg?.author === id && msg.type === 'device' && isAuthorId(msg.body?.key)) authors.add(msg.body.key);
+  }
   const valid =
     manifest?.v === VERSION &&
     isAuthorId(id) &&
     Number.isSafeInteger(createdAt) &&
     Array.isArray(messages) &&
-    messages.every((msg) => msg?.author === id) &&
+    messages.every((msg) => authors.has(msg?.author)) &&
     Array.isArray(blobs) &&
     blobs.every((b) => isB64url(b?.hash, HASH_LENGTH) && Number.isSafeInteger(b.bytes) && b.bytes >= 0) &&
     blobs.reduce((n, b) => n + b.bytes, 0) === blobBytes.length;
@@ -180,6 +192,9 @@ export async function openBackup(file, password) {
  * Messages are validated like any received from a peer. A log this browser
  * already holds a different version of (a fork) is refused.
  *
+ * Restoring on a linked device makes it the main device of the restored
+ * identity; its own device key is dropped.
+ *
  * @returns {Promise<{ added: number, images: number }>}
  */
 export async function restoreBackup(backup, { backend, store, blobs = null }) {
@@ -197,7 +212,7 @@ export async function restoreBackup(backup, { backend, store, blobs = null }) {
     blobs.pin(backup.blobs.map((b) => b.hash));
     for (const { hash, bytes } of backup.blobs) if (await blobs.put(hash, bytes)) images++;
   }
-  await saveIdentity(backend, backup.keyPairs);
+  await saveIdentity(backend, backup.keyPairs); // no `root`: this browser now holds the root key
   return { added: results.filter((r) => r.status === 'added').length, images };
 }
 

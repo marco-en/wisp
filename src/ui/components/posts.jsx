@@ -29,7 +29,8 @@ export function PostCard({ entry }) {
   const views = useViews();
   const publish = usePublish();
   const now = useNow();
-  const { author, ts, body } = entry.msg;
+  const { ts, body } = entry.msg;
+  const author = views.authorOf(entry); // the person, whichever device posted it
   const name = views.nameOf(author);
   const likers = views.likesOf(entry.id);
   const liked = likers.has(me);

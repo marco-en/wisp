@@ -96,6 +96,16 @@ const isPostBody = (b) =>
   (b.images === undefined || isImageList(b.images)) &&
   (b.sensitive === undefined || (b.sensitive === true && b.images !== undefined));
 
+// A device log linked to this (root) log, or one it no longer counts beyond
+// `upTo` (DESIGN.md §3.2). Linking carries `proof`, the device key's signature
+// over deviceClaim(root): a log can't claim a device that didn't agree.
+const isDeviceBody = (b) =>
+  isAuthorId(b?.key) &&
+  isText(b.name, LIMITS.nameLength) &&
+  (b.active === true
+    ? hasExactKeys(b, ['key', 'name', 'active', 'proof']) && isB64url(b.proof, SIGNATURE_LENGTH)
+    : b.active === false && hasExactKeys(b, ['key', 'name', 'active', 'upTo']) && Number.isInteger(b.upTo) && b.upTo >= 0 && b.upTo <= MAX_SEQ);
+
 const BODY_VALIDATORS = {
   profile: (b) =>
     hasExactKeys(b, ['name', 'enc'], ['bio']) &&
@@ -106,6 +116,7 @@ const BODY_VALIDATORS = {
   follow: (b) => hasExactKeys(b, ['target', 'following']) && isAuthorId(b.target) && typeof b.following === 'boolean',
   like: (b) => hasExactKeys(b, ['target', 'value']) && isMessageId(b.target) && typeof b.value === 'boolean',
   dm: isSealedBox,
+  device: isDeviceBody,
 };
 
 export const MESSAGE_TYPES = Object.freeze(Object.keys(BODY_VALIDATORS));
@@ -123,21 +134,32 @@ function structuralError(msg) {
   if (!Number.isSafeInteger(msg.ts) || msg.ts < 0) return 'bad ts';
   if (!isB64url(msg.sig, SIGNATURE_LENGTH)) return 'bad sig encoding';
   if (!isValidBody(msg.type, msg.body)) return `bad ${String(msg.type).slice(0, 20)} body`;
+  if (msg.type === 'device' && msg.body.key === msg.author) return 'a log is not its own device';
   return null;
 }
+
+/** What a device key signs to agree to be a device of `root`: the `proof` of a device message. */
+export const deviceClaim = (root) => utf8(canonicalize({ t: 'wisp/device', root }));
+
+/** The proof a device gives to be linked to `root` (DESIGN.md §3.2). */
+export const signDeviceClaim = (devicePrivateKey, root) => sign(devicePrivateKey, deviceClaim(root));
+
+/** True if `proof` is `key`'s signature agreeing to be a device of `root`. */
+export const isDeviceProof = (key, proof, root) => verify(key, proof, deviceClaim(root));
 
 const unsignedPart = ({ author, seq, prev, ts, type, body }) => ({ author, seq, prev, ts, type, body });
 
 export const messageId = (msg) => hashB64url(utf8(canonicalize(msg)));
 
 /**
- * Create and sign the next message of `identity`'s log.
+ * Create and sign the next message of `identity`'s log: the one this device
+ * writes, identity.author (DESIGN.md §3.2).
  * `latest` is { seq, id } of the author's last message, or null for the first.
  */
 export async function createMessage(identity, latest, type, body, { ts = Date.now() } = {}) {
   if (!isValidBody(type, body)) throw new TypeError(`invalid ${type} body`);
   const unsigned = {
-    author: identity.id,
+    author: identity.author,
     seq: latest ? latest.seq + 1 : 1,
     prev: latest ? latest.id : null,
     ts,
@@ -167,6 +189,9 @@ export async function verifyMessage(msg) {
   if (encoded.length > MAX_MESSAGE_BYTES) return { ok: false, reason: 'too large' };
   if (!(await verify(msg.author, msg.sig, utf8(canonicalize(unsignedPart(msg)))))) {
     return { ok: false, reason: 'bad signature' };
+  }
+  if (msg.type === 'device' && msg.body.active && !(await isDeviceProof(msg.body.key, msg.body.proof, msg.author))) {
+    return { ok: false, reason: 'bad device proof' };
   }
   return { ok: true, id: await hashB64url(encoded) };
 }

@@ -6,8 +6,13 @@
 // dials until it has enough peers serving it (the global room counts every
 // connection; an author room counts connections that hold that author's log).
 //
+// Pairing rooms (`pair:<…>`, DESIGN.md §3.2) are where a new device and the
+// main device find each other. Their connections go to the 'pairing' listener
+// instead of the swarm.
+//
 // Events: 'status' when a discovery mechanism is switched on or off, a room is
-// joined or left, or tracker state changes.
+// joined or left, or tracker state changes; 'pairing' (peer, topic) when a
+// connection in a pairing room opens.
 
 import { Emitter } from '../core/emitter.js';
 import { Peer, DEFAULT_ICE_SERVERS } from './peer.js';
@@ -24,6 +29,8 @@ export const GLOBAL_TOPIC = 'global';
 export const AUTHOR_TOPIC_PREFIX = 'author:';
 export const authorTopic = (author) => AUTHOR_TOPIC_PREFIX + author;
 const authorOf = (topic) => (topic?.startsWith(AUTHOR_TOPIC_PREFIX) ? topic.slice(AUTHOR_TOPIC_PREFIX.length) : null);
+export const PAIRING_TOPIC_PREFIX = 'pair:';
+const isPairingTopic = (topic) => typeof topic === 'string' && topic.startsWith(PAIRING_TOPIC_PREFIX);
 // People copy invite codes back and forth by hand; give them time.
 const MANUAL_CONNECT_TIMEOUT_MS = 15 * 60_000;
 
@@ -39,6 +46,7 @@ export class Network extends Emitter {
   #joinGlobal;
   #pending = new Set(); // peers created but not open yet
   #rooms = new Set(); // author ids whose rooms we are in
+  #pairing = new Set(); // pairing topics being looked in
   #local = null;
   #tracker = null;
 
@@ -100,6 +108,30 @@ export class Network extends Emitter {
     return this.#rooms.has(author);
   }
 
+  // ------------------------------------------------------------ pairing rooms
+
+  /**
+   * Look for the other device of a pairing in `topic` (which starts with
+   * PAIRING_TOPIC_PREFIX), over the internet and among tabs. Connections that
+   * open there are emitted as 'pairing' (peer, topic), never given to the swarm.
+   * Returns false if neither is switched on.
+   */
+  joinPairing(topic) {
+    if (!isPairingTopic(topic)) throw new TypeError('not a pairing topic');
+    if (!this.#pairing.has(topic)) {
+      this.#pairing.add(topic);
+      this.#tracker?.join(topic);
+      this.#local?.join(topic);
+    }
+    return this.internetEnabled || this.localEnabled;
+  }
+
+  leavePairing(topic) {
+    if (!this.#pairing.delete(topic)) return;
+    this.#tracker?.leave(topic);
+    this.#local?.leave(topic);
+  }
+
   /**
    * [{ author, holders, others }]: connected peers serving the room, and other
    * peers in it as the trackers report (null if unknown or internet is off).
@@ -114,6 +146,7 @@ export class Network extends Emitter {
 
   #demand = (topic) => {
     if (topic === GLOBAL_TOPIC) return this.#swarm.size < this.#globalTarget ? GLOBAL_OFFERS : 0;
+    if (isPairingTopic(topic)) return this.#pairing.has(topic) ? 1 : 0;
     const author = authorOf(topic);
     return author && this.#swarm.holders(author) < this.#roomTarget ? ROOM_OFFERS : 0;
   };
@@ -121,7 +154,7 @@ export class Network extends Emitter {
   /** A room with nobody serving it may push out the least useful connection. */
   #makeRoom = (topic) => {
     const author = authorOf(topic);
-    if (!author || this.#swarm.holders(author) > 0) return;
+    if (!isPairingTopic(topic) && (!author || this.#swarm.holders(author) > 0)) return;
     this.#swarm.evictOne({
       protectedAuthors: [...this.#rooms],
       keep: (conn) => conn.source !== 'internet', // invites and tabs were set up on purpose
@@ -155,6 +188,7 @@ export class Network extends Emitter {
       canConnect: this.canConnect,
       demand: this.#demand,
       makeRoom: this.#makeRoom,
+      separate: isPairingTopic,
       namespace: this.#namespace,
       trackers: this.#trackers,
     });
@@ -162,6 +196,7 @@ export class Network extends Emitter {
     this.#tracker.on('status', () => this.emit('status'));
     if (this.#joinGlobal) this.#tracker.join(GLOBAL_TOPIC);
     for (const author of this.#rooms) this.#tracker.join(authorTopic(author));
+    for (const topic of this.#pairing) this.#tracker.join(topic);
     this.emit('status');
   }
 
@@ -183,6 +218,7 @@ export class Network extends Emitter {
     });
     this.#local.on('peer', (peer, topic) => this.#adopt(peer, 'local', topic));
     this.#local.join(GLOBAL_TOPIC);
+    for (const topic of this.#pairing) this.#local.join(topic);
     this.emit('status');
   }
 
@@ -249,7 +285,9 @@ export class Network extends Emitter {
     this.#pending.add(peer);
     peer.on('open', () => {
       this.#pending.delete(peer);
-      this.#swarm.add(peer);
+      if (!isPairingTopic(topic)) this.#swarm.add(peer);
+      else if (this.#pairing.has(topic)) this.emit('pairing', peer, topic);
+      else peer.close(); // that pairing is over
     });
     peer.on('close', () => this.#pending.delete(peer));
   }

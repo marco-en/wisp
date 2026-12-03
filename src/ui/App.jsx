@@ -5,7 +5,7 @@
 import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import { isAuthorId } from '../core/feed.js';
 import { ServicesProvider, useServices } from './state/services.jsx';
-import { ViewsProvider } from './state/views.jsx';
+import { ViewsProvider, useViews } from './state/views.jsx';
 import { ToastProvider } from './state/toast.jsx';
 import { AppShell } from './layout/AppShell.jsx';
 import { HomePage } from './pages/HomePage.jsx';
@@ -45,11 +45,13 @@ function AppRoutes() {
   );
 }
 
-/** #/u/<id>: someone's page; your own id shows your profile. */
+/** #/u/<id>: someone's page; your own id shows your profile; a device's id, its person's page. */
 function PersonRoute() {
   const { id } = useParams();
   const { identity } = useServices();
+  const views = useViews();
   if (!isAuthorId(id)) return <Navigate to="/home" replace />;
+  if (views.personOf(id) !== id) return <Navigate to={`/u/${views.personOf(id)}`} replace />;
   if (id === identity.id) return <ProfilePage />;
   return <PersonPage key={id} author={id} />;
 }

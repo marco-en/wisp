@@ -54,7 +54,8 @@ export class TrackerSignaling extends Emitter {
   //            lastOffers: Map(url -> offers sent in our last announce) }
   #rooms = new Map();
   #pending = new Map(); // offer id -> { peer, room }
-  #peers = new Map(); // remote tracker peer id -> Peer
+  #peers = new Map(); // remote tracker peer id (or topic + id, see `separate`) -> Peer
+  #separate;
   #stopped = false;
 
   /**
@@ -66,6 +67,8 @@ export class TrackerSignaling extends Emitter {
    *                                             but canConnect() is false (e.g. to evict one)
    * @param {string}   [options.namespace]
    * @param {string[]} [options.trackers]        ws(s):// URLs
+   * @param {Function} [options.separate]        (topic) => true for rooms whose connections are kept
+   *                                             apart: one there even to a peer we're already connected to
    * @param {number}   [options.offersPerAnnounce]  default demand of every room
    * @param {number}   [options.minAnnounceInterval]  ms; lower only in tests
    */
@@ -75,6 +78,7 @@ export class TrackerSignaling extends Emitter {
     offersPerAnnounce = 3,
     demand = () => offersPerAnnounce,
     makeRoom = () => {},
+    separate = () => false,
     namespace = 'p2p-social/v1',
     trackers = DEFAULT_TRACKERS,
     minAnnounceInterval = DEFAULT_MIN_INTERVAL_MS,
@@ -85,6 +89,7 @@ export class TrackerSignaling extends Emitter {
     this.#canConnect = canConnect;
     this.#demand = demand;
     this.#makeRoom = makeRoom;
+    this.#separate = separate;
     this.#namespace = namespace;
     this.#trackerUrls = [...new Set(trackers)];
     this.#minInterval = minAnnounceInterval;
@@ -305,9 +310,9 @@ export class TrackerSignaling extends Emitter {
 
   async #onOffer(socket, room, msg) {
     const remote = msg.peer_id;
-    if (this.#peers.has(remote) || !this.#canConnect()) return;
+    if (this.#peers.has(this.#peerKey(room, remote)) || !this.#canConnect()) return;
     const peer = this.#createPeer({ initiator: false });
-    this.#track(remote, peer);
+    this.#track(this.#peerKey(room, remote), peer);
     this.emit('peer', peer, room.topic);
     try {
       const answer = await peer.acceptOffer(msg.offer);
@@ -329,7 +334,8 @@ export class TrackerSignaling extends Emitter {
     const remote = msg.peer_id;
     if (!pending) return;
     this.#pending.delete(msg.offer_id);
-    const existing = this.#peers.get(remote);
+    const key = this.#peerKey(pending.room, remote);
+    const existing = this.#peers.get(key);
     if (existing) {
       // We answered their offer while they answered ours. Both sides keep the
       // connection initiated by the smaller tracker peer id.
@@ -343,7 +349,7 @@ export class TrackerSignaling extends Emitter {
       pending.peer.close();
       return;
     }
-    this.#track(remote, pending.peer);
+    this.#track(key, pending.peer);
     this.emit('peer', pending.peer, pending.room.topic);
     try {
       await pending.peer.acceptAnswer(msg.answer);
@@ -352,8 +358,13 @@ export class TrackerSignaling extends Emitter {
     }
   }
 
-  #track(remote, peer) {
-    this.#peers.set(remote, peer);
-    peer.on('close', () => this.#peers.get(remote) === peer && this.#peers.delete(remote));
+  /** Who a connection is to, for deduplication: the remote peer, or the remote in that room for a `separate` one. */
+  #peerKey(room, remote) {
+    return this.#separate(room.topic) ? `${room.topic}\n${remote}` : remote;
+  }
+
+  #track(key, peer) {
+    this.#peers.set(key, peer);
+    peer.on('close', () => this.#peers.get(key) === peer && this.#peers.delete(key));
   }
 }

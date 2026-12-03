@@ -170,3 +170,34 @@ test('a room that wants peers while full asks for room once others are there', a
     full.sig.stop();
   }
 });
+
+test('a separate room connects two peers already connected elsewhere, once', async () => {
+  const ns = namespace();
+  const separate = (topic) => topic.startsWith('pair:');
+  const demand = (topic) => (topic === 'global' ? 3 : 1);
+  const [a, b] = [signaler({ namespace: ns, separate, demand }), signaler({ namespace: ns, separate, demand })];
+  const inRoom = (node, topic) => node.open().filter((peer) => node.topicOf(peer) === topic);
+  for (const node of [a, b]) {
+    const topics = new Map();
+    node.sig.on('peer', (peer, topic) => topics.set(peer, topic));
+    node.topicOf = (peer) => topics.get(peer);
+  }
+  try {
+    a.sig.join('global');
+    b.sig.join('global');
+    await until(() => a.open().length && b.open().length, { message: 'connected in the global room', timeout: 3000 });
+    a.sig.join('author:x'); // an ordinary room: the existing connection is enough
+    b.sig.join('author:x');
+    a.sig.join('pair:abc');
+    b.sig.join('pair:abc');
+    await until(() => inRoom(a, 'pair:abc').length && inRoom(b, 'pair:abc').length, { message: 'connected in the pairing room', timeout: 3000 });
+    await sleep(400);
+    assert.equal(inRoom(a, 'pair:abc').length, 1, 'one pairing connection at a');
+    assert.equal(inRoom(b, 'pair:abc').length, 1, 'one pairing connection at b');
+    assert.equal(inRoom(a, 'author:x').length, 0, 'no second connection for an ordinary room');
+    assert.equal(a.open().length, 2);
+  } finally {
+    a.sig.stop();
+    b.sig.stop();
+  }
+});

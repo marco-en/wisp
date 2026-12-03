@@ -11,26 +11,22 @@
 // elsewhere. A room that falls out of the set is left after a grace period, so
 // quick unfollow/refollow or back-and-forth navigation doesn't churn.
 //
+// Rooms are per person (their root id, DESIGN.md §3.2); the logs we ask peers
+// for (`setWanted`) include every device log of the people we want.
+//
 // Events: 'change' when the set of rooms or of wanted authors changes.
 
 import { Emitter } from '../core/emitter.js';
 import { isAuthorId } from '../core/feed.js';
+import { linkDevices } from '../core/devices.js';
+import { followsOf } from '../core/views.js';
 
 export const DEFAULT_ROOM_BUDGET = 24;
 const DEFAULT_GRACE_MS = 2 * 60_000;
 const DEFAULT_LINGER_MS = 10 * 60_000;
 const UPDATE_DELAY_MS = 100;
 
-/** Authors `me` follows, from our own log: Map(target -> ts of the follow). */
-export function followsOf(store, me) {
-  const follows = new Map();
-  for (const { msg } of store.entries(me)) {
-    if (msg.type !== 'follow' || msg.body.target === me) continue;
-    if (msg.body.following) follows.set(msg.body.target, msg.ts);
-    else follows.delete(msg.body.target);
-  }
-  return follows;
-}
+export { followsOf };
 
 export class Rooms extends Emitter {
   #network;
@@ -135,14 +131,16 @@ export class Rooms extends Emitter {
     for (const [author, expires] of this.#recent) if (expires <= now) this.#recent.delete(author);
 
     const follows = followsOf(this.#store, this.#me);
-    const lastTs = (author) => {
-      const latest = this.#store.latest(author);
+    const links = linkDevices(this.#store);
+    const lastTs = (log) => {
+      const latest = this.#store.latest(log);
       return latest ? this.#store.get(latest.id)?.msg.ts ?? 0 : 0;
     };
-    const activity = (author) => Math.max(lastTs(author), follows.get(author) ?? 0);
-    const wanted = new Set(follows.keys());
-    if (this.#viewing) wanted.add(this.#viewing);
-    for (const author of this.#recent.keys()) wanted.add(author);
+    const activity = (author) => Math.max(follows.get(author) ?? 0, ...links.logsOf(author).map(lastTs));
+    const people = new Set([this.#me, ...follows.keys()]);
+    if (this.#viewing) people.add(this.#viewing);
+    for (const author of this.#recent.keys()) people.add(author);
+    const wanted = new Set([...people].flatMap((person) => links.logsOf(person)));
 
     const desired = new Map();
     if (this.#enabled) {

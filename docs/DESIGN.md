@@ -58,6 +58,7 @@ run (WebTorrent trackers) plus fully serverless fallbacks (§5).
   - **X25519 encryption key**: for DMs; its public half is published in the signed profile, binding it to the identity.
 - Keys are stored as `CryptoKey` objects in IndexedDB.
 - **Backup**: a password-encrypted file containing the keys **and the user's own log**, so restoring never reuses sequence numbers (which would fork the log); see §3.1.
+- **Several devices**: each has a key and a log of its own, linked from the identity's root log; see §3.2.
 - Display names are not unique; the UI always shows a short ID next to the name.
 
 ### 3.1 Backup and restore
@@ -65,8 +66,9 @@ run (WebTorrent trackers) plus fully serverless fallbacks (§5).
 Implemented in `src/core/backup.js`; the UI is the Backup card of the profile
 section, and "Restore from a backup" on the welcome form.
 
-**What a backup holds**: the keys, the whole own log (seq 1 to the latest), and
-every image version (display and zoom) the log references that this browser holds.
+**What a backup holds**: the keys, the whole own log (seq 1 to the latest) and the
+logs of the devices it lists (§3.2), and every image version (display and zoom) those
+logs reference that this browser holds. Only the main device makes backups.
 Images the browser no longer has are left out and counted, so the person is told.
 Other people's logs are not included: peers hold them.
 
@@ -117,9 +119,11 @@ device already used and fork the log. The restore dialog asks the person to stop
 using the old device and to wait for later posts to show up before posting. Nothing
 enforces it: the app can't know whether a newer version of the log exists.
 
-### 3.2 Multiple devices (planned)
+### 3.2 Multiple devices
 
-Not built yet; v1 is one device per identity.
+Implemented in `src/core/devices.js` (which logs belong to whom), `src/core/views.js`
+(grouping by person) and `src/net/pairing.js` (linking); the UI is the Devices card
+of the profile section, and "Link to an existing account" on the welcome form.
 
 **Why copying the key is not enough.** A log has a single writer (§4). Two devices
 holding the same signing key will, sooner or later, each write the next `seq` while
@@ -132,63 +136,102 @@ stops writing), which is what backup/restore does.
 **Design: one log per device, grouped under the identity.**
 
 - **Root key.** The Ed25519 key the account was created with stays the user ID. Its
-  log (the **root log**) is written only by the device that holds it, the **root
+  log (the **root log**) is written only by the device that holds it, the **main
   device**: the one the account was created on, or the one a backup was restored on.
 - **Device keys.** Every other device generates its own Ed25519 key and writes its own
-  log. No two devices ever write the same log, so nothing can fork.
+  log. No two devices ever write the same log, so nothing can fork. Locally the
+  identity is `{ id: root, author: device key, isRoot }`; on the main device
+  `author === id`.
 - **Linking.** The root log lists the devices that belong to the identity:
 
   | Type     | Body |
   |----------|------|
-  | `device` | `{ key, name, active: bool, upTo? }`: `key` is the device's public key; `upTo` (only with `active: false`) is that log's last valid `seq` |
+  | `device` | `{ key, name, active: true, proof }` links a device; `{ key, name, active: false, upTo }` removes it |
 
-  `profile` and `device` messages count only in the root log. Posts, follows and likes
-  count in the root log and in the logs of active devices.
-- **Views.** A message from a device log is attributed to the identity whose root log
-  lists that device as active. Profiles, feeds, follower counts and likes are grouped
-  by root ID, so readers see one person. Follows and likes are "latest wins" across all
-  of the identity's logs, by `ts`; trusting `ts` is acceptable here because every one of
-  those logs belongs to the same person. Messages of a device log not (yet) linked by
-  any root log are stored but not shown.
-- **Replication.** The per-author room (§6) stays keyed by the root ID. Peers that
-  replicate an identity replicate its root log and every device log it lists; `hello`
-  and `want` already work per log, so the gossip protocol is unchanged.
-- **Revocation.** For a lost or retired device the root device publishes
-  `device: { key, active: false, upTo }`. Messages up to `upTo` stay valid; later ones
-  from that key are ignored. Whatever a thief posts before the revocation spreads, as
-  with a stolen single-device key today.
+  `proof` is the device key's Ed25519 signature over the canonical JSON
+  `{ "t": "wisp/device", "root": <root id> }`. It is checked when the message is
+  stored, like the message signature: a root log can only list a key that agreed to
+  be its device, so nobody can claim someone else's device (and with it their posts).
+  A log can't list itself.
+- **Which device messages count.** Only those in a root log: a log that is itself a
+  linked device doesn't link others, and two logs listing each other are both left
+  alone. A key linked by two different root logs belongs to neither.
+- **What counts.** `profile` counts only in the root log. Posts, follows and likes count
+  in the root log and in the logs of linked devices. Messages of a key never linked with
+  a proof are those of a person of their own (with no profile).
+- **Views.** A message from a device log is attributed to the root that links it.
+  Profiles, feeds, follower counts and likes are grouped by root ID, so readers see one
+  person; following a device key follows its person; `#/u/<device key>` redirects to the
+  person. Follows and likes are "latest wins" across all of the identity's logs, by `ts`:
+  logs are merged by time, a log's time never going backwards (one log keeps its `seq`
+  order whatever its clock says), the root log first on ties. Trusting `ts` is
+  acceptable here because every one of those logs belongs to the same person.
+- **Replication.** The per-author room (§6) stays keyed by the root ID; a device joins its
+  person's room as its own. The logs a peer wants (`setWanted`, §6) include every device
+  log of the people it wants, so `hello` and `want` carry them; the gossip protocol is
+  unchanged. `hello.author` is the log the sender writes (the device key on a linked
+  device), so a person's devices replicate with each other like any two peers. Media
+  keeps (§7.2) the images of every log of the person and of the people they follow.
+- **Removal.** For a lost or retired device the main device publishes
+  `device: { key, name, active: false, upTo }`, `upTo` being the last `seq` of that log it
+  holds. Messages up to `upTo` stay valid; later ones from that key are ignored. Whatever
+  a thief posts before the removal reaches the main device spreads, as with a stolen
+  single-device key. A removed device sees it in its Devices card, and the app refuses to
+  post from it.
 - **Encryption key.** The X25519 key is **shared** by all devices: decrypting writes
   nothing, so it cannot fork anything. DMs (§8) then need no per-device handling, and
-  the key published in the profile stays valid. The one change: the DM check
+  the key published in the profile stays valid. When DMs are built, the check
   `from === author` becomes "`from` is the identity that `author` belongs to", since a
   DM sent from a device log has the device key as `author`.
 
 **Pairing a new device.**
 
-1. On the new device, "Link to an existing account" generates its device key and shows
-   a QR code or pairing code: a short-lived, one-time secret plus the device's public key.
-2. On the root device, "Add a device" scans or pastes it. Both join a tracker room
-   derived from the secret (invite codes, §5, as a fallback). Before anything is sent,
-   each side proves knowledge of the secret with an HMAC over both DTLS fingerprints,
-   so neither a tracker nor anyone watching the room can take over the connection.
-3. The root device publishes the `device` message, sends the X25519 private key (wrapped
-   with a key derived from the secret) and the identity's logs, and the new device can
-   post at once.
+1. On the new device (welcome form), "Link to an existing account" asks for a device
+   name (prefilled from the user agent, e.g. "Firefox on Android"), creates the device
+   key, and shows a one-time code: 20 characters of Crockford base32 (100 bits), shown
+   as `XXXXX-XXXXX-XXXXX-XXXXX`, valid for 10 minutes. Typing it accepts any case,
+   spaces and dashes, `O` for 0 and `I`/`L` for 1.
+2. On the main device, Profile → Devices → "Add a device" takes the code. Both join the
+   pairing room `pair:<first 22 chars of base64url SHA-256("wisp/pair/room/" + code)>`
+   on the trackers and among tabs. Pairing rooms are kept apart from the others: two
+   devices already connected through the global room still get a connection of their
+   own there, and it is never handed to the swarm.
+3. Every frame is encrypted with AES-256-GCM under a key derived from the code (HKDF-SHA256,
+   salt `wisp/pair/v1`, info `frames`); a frame also carries its sender's role and a
+   per-direction counter, so it can't be reflected or replayed. A tracker or anyone else
+   in the room can neither read nor forge one, so the connection itself needs no
+   authentication: someone without the code fails at the first frame, and the devices
+   keep waiting for the right peer.
+4. The exchange:
 
-**Root key custody.** Keeping the root key on one device plus the password backup
-keeps the root log single-writer. The cost: device changes and profile edits are done
-from the root device. If it is lost, restoring the backup on any device makes that
-device the root device. Copying the root key to every device would remove that
-limitation but bring the fork risk back for the root log; not planned.
+   ```
+   main → new   offer  { root, name }               whose device the new one becomes
+   new  → main  join   { key, name, proof }         device key and its signed agreement
+   main → new   keys   { encryption: { d, x } }     after publishing the device message
+   main → new   logs   { msgs }                     the person's logs, ~64 KB batches
+   main → new   done   { count }
+   new  → main  saved
+   ```
 
-**Rollout.** Clients drop message types they don't know (§4), so this ships in two
-releases, like image posts: first every client accepts `device` messages and groups
-device logs under their root ID; then clients start writing them and offer linking.
-Existing accounts need no migration: today's key becomes the root key and its log the
-root log.
+   The new device ingests the logs (full validation), checks that they link its key and
+   that the X25519 key matches the profile's `enc`, saves `{ signing, encryption, root }`
+   as its identity, and reloads as a device of the identity. Other people's logs and the
+   images arrive afterwards by gossip.
 
-Backup/restore (§3.1, built first) covers "I got a new phone" on its own, and the
-root device relies on it.
+**Main device duties.** Keeping the root key on one device plus the password backup
+keeps the root log single-writer. The cost: adding and removing devices, profile edits
+and backups are done from the main device; a linked device shows the profile read-only.
+A backup (§3.1) holds the root log and the logs of the devices it lists, so a restore
+brings back what was posted from every device. If the main device is lost, restoring the
+backup on any device, a linked one included, makes that device the main device. Copying
+the root key to every device would remove that limitation but bring the fork risk back
+for the root log; not planned.
+
+**Rollout.** Shipped in one release rather than two (§4): every client is the same
+static site, so a tab updates on its next load. Until then, an open tab running the
+previous version rejects the `device` message, and so stops following that person's
+root log at that point (the rest looks like a gap), until it is reloaded. Existing
+accounts need no migration: today's key is the root key and its log the root log.
 
 ## 4. Data model: one signed append-only log per user
 
@@ -221,6 +264,7 @@ Modelled on Secure Scuttlebutt.
 | `follow`  | `{ target, following: bool }` |
 | `like`    | `{ target, value: bool }` |
 | `dm`      | encrypted envelope (§7) |
+| `device`  | `{ key, name, active, proof \| upTo }`: a device of this identity (§3.2) |
 
 State changes are new messages, never edits; the latest one wins.
 
@@ -381,7 +425,7 @@ Mitigations:
 - Duplicate connections between the same identities:
   - **Different sessions** (the remote reloaded, restored a backup on a new device, or came back from a crash): keep the newcomer. The older connection is almost certainly dead, kept only until WebRTC notices (~15 s); refusing the newcomer would cut the identity off for that long. Only the side holding both connections decides.
   - **Same session** (both sides dialed at once), or a peer without `session`: a deterministic rule (keep the connection initiated by the lexicographically smaller ID) closes the same one on both sides.
-  - The one cost: an identity live on two devices at once (unsupported, §3.2) takes the connection over from itself whenever either reconnects.
+  - The one cost: the same key live in two browsers at once (a copied key, which §3.2 avoids) takes the connection over from itself whenever either reconnects. Linked devices have keys of their own and don't compete.
 - **Leaving the page** (`pagehide`) closes every connection, so peers see the tab go at once instead of after the WebRTC timeout. A page restored from the back/forward cache reloads, since nothing in it is running any more.
 
 ### 7.2 Image transfer
@@ -437,11 +481,13 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 | XSS via content | User text only ever rendered as text (React escapes it; no `dangerouslySetInnerHTML`); CSP allows scripts only from the app's origin (inline styles are allowed for Material UI) |
 | DM eavesdropping | End-to-end encryption, hidden recipients |
 | Trackers / observers | See IPs, connection metadata and room membership (interest in authors), never content; private-follow option |
-| Device theft | Keys as safe as the browser profile; backup is password-protected |
+| Device theft | Keys as safe as the browser profile; backup is password-protected; a linked device can be removed from the main device (§3.2) |
+| Claiming someone else's device (and its posts) | A `device` link needs the device key's signature over the root id (§3.2) |
+| Joining a pairing room | Frames are encrypted and authenticated with a key derived from the 100-bit one-time code; without the code nothing can be read or sent (§3.2) |
 
 **Known limits**
 - Deletes are best effort.
-- One device per identity in v1 (multi-device needs device subkeys, §3.2).
+- Devices are added and removed only on the main device; if it is lost without a backup, so is the ability to change them (§3.2).
 - Restoring a backup older than the log can fork it if the person posts before the newer messages arrive from peers (§3.1).
 - No forward secrecy for DMs (Double Ratchet later).
 - IPs are visible to peers (inherent to WebRTC; TURN-only mode later).
@@ -479,7 +525,8 @@ Milestones:
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
-8. Later: groups, multi-device (device logs and pairing, §3.2), PWA/offline.
+8. Multi-device: device logs, pairing by code, removal (done, §3.2).
+9. Later: groups, PWA/offline.
 
 ## 13. Open decisions
 

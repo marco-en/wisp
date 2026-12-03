@@ -5,7 +5,7 @@ import { MemoryBackend } from '../src/core/memory-backend.js';
 import { BlobStore } from '../src/core/blobs.js';
 import { createIdentity, loadOrCreateIdentity } from '../src/core/identity.js';
 import { BackupError, MIN_PASSWORD_LENGTH, createBackup, createBackupService, openBackup, restoreBackup } from '../src/core/backup.js';
-import { fakeImage } from './helpers.js';
+import { createDevice, fakeImage } from './helpers.js';
 
 const FAST = 1000; // PBKDF2 iterations for tests only
 const PASSWORD = 'correct horse battery';
@@ -156,4 +156,39 @@ test('the service remembers the last backup', async () => {
   const phoneService = await createBackupService({ ...phone, iterations: FAST });
   await phoneService.restore(await phoneService.open(made.bytes, PASSWORD));
   assert.deepEqual(phoneService.last, { at: made.createdAt, seq: 4 });
+});
+
+test('a backup holds the logs of linked devices; a linked device makes none', async () => {
+  const alice = await aliceDevice();
+  const { identity: phone, link } = await createDevice(alice.identity);
+  await alice.store.publish(alice.identity, 'device', link);
+  await alice.store.publish(phone, 'post', { text: 'from the phone' });
+
+  await assert.rejects(backupOf(alice, { identity: phone }), (err) => err instanceof BackupError && /main device/.test(err.message));
+
+  const backup = await backupOf(alice);
+  assert.equal(backup.seq, 6);
+  const opened = await openBackup(backup.bytes, PASSWORD);
+  assert.deepEqual(new Set(opened.messages.map((m) => m.author)), new Set([alice.identity.id, phone.author]));
+
+  const laptop = await device();
+  await restoreBackup(opened, laptop);
+  assert.equal(laptop.store.latest(phone.author).seq, 1, "the phone's post came along");
+  const restored = await loadOrCreateIdentity(laptop.backend);
+  assert.equal(restored.id, alice.identity.id);
+  assert.equal(restored.isRoot, true);
+});
+
+test('restoring on a linked device makes it the main device', async () => {
+  const alice = await aliceDevice();
+  const opened = await openBackup((await backupOf(alice)).bytes, PASSWORD);
+  const tablet = await device();
+  const { identity: linked } = await createDevice(alice.identity);
+  const { saveIdentity } = await import('../src/core/identity.js');
+  await saveIdentity(tablet.backend, linked.keyPairs);
+  assert.equal((await loadOrCreateIdentity(tablet.backend)).isRoot, false);
+  await restoreBackup(opened, tablet);
+  const restored = await loadOrCreateIdentity(tablet.backend);
+  assert.equal(restored.isRoot, true);
+  assert.equal(restored.author, alice.identity.id);
 });

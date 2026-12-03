@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { utf8, canonicalize } from '../src/core/encoding.js';
 import { seal, sign } from '../src/core/crypto.js';
 import { createIdentity } from '../src/core/identity.js';
-import { createMessage, verifyMessage, messageId, isValidBody, MESSAGE_TYPES, LIMITS } from '../src/core/feed.js';
+import { createMessage, verifyMessage, messageId, isValidBody, signDeviceClaim, MESSAGE_TYPES, LIMITS } from '../src/core/feed.js';
 
 const alice = await createIdentity();
 const bob = await createIdentity();
@@ -99,6 +99,9 @@ test('createMessage refuses invalid bodies', async () => {
 test('body validators', async () => {
   const msgId = (await createMessage(alice, null, 'post', { text: 'x' })).id;
   const box = await seal([bob.encryptionPublicKey, alice.encryptionPublicKey], utf8('hi'));
+  const proof = await signDeviceClaim(bob.signingKey, alice.id);
+  const link = { key: bob.id, name: 'Phone', active: true, proof };
+  const unlink = { key: bob.id, name: 'Phone', active: false, upTo: 3 };
 
   const valid = {
     profile: [profileBody(), { name: 'A', enc: alice.encryptionPublicKey }],
@@ -106,6 +109,7 @@ test('body validators', async () => {
     follow: [{ target: bob.id, following: true }, { target: bob.id, following: false }],
     like: [{ target: msgId, value: true }],
     dm: [box],
+    device: [link, unlink, { ...unlink, upTo: 0 }],
   };
   const invalid = {
     profile: [
@@ -127,6 +131,19 @@ test('body validators', async () => {
       { ...box, iv: 'short' },
       { ...box, ct: 'x'.repeat(LIMITS.sealedCiphertextLength + 1) },
     ],
+    device: [
+      { ...link, proof: undefined },
+      { ...link, upTo: 3 },
+      { ...link, active: 'yes' },
+      { ...link, key: 'short' },
+      { ...link, name: ' ' },
+      { ...link, name: 'x'.repeat(LIMITS.nameLength + 1) },
+      { ...link, extra: 1 },
+      { ...unlink, upTo: undefined },
+      { ...unlink, upTo: -1 },
+      { ...unlink, upTo: 1.5 },
+      { ...unlink, proof },
+    ],
   };
   assert.deepEqual(Object.keys(valid).sort(), [...MESSAGE_TYPES].sort());
   for (const type of MESSAGE_TYPES) {
@@ -139,4 +156,22 @@ test('a dm message round-trips through create and verify', async () => {
   const box = await seal([bob.encryptionPublicKey, alice.encryptionPublicKey], utf8('hi bob'));
   const { id, msg } = await createMessage(alice, null, 'dm', box);
   assert.deepEqual(await verifyMessage(JSON.parse(JSON.stringify(msg))), { ok: true, id });
+});
+
+test('a device message links a key only with that key\'s proof for this log', async () => {
+  const carol = await createIdentity();
+  const link = async (body) => (await createMessage(alice, null, 'device', body)).msg;
+  const proof = await signDeviceClaim(bob.signingKey, alice.id);
+  assert.equal((await verifyMessage(await link({ key: bob.id, name: 'Phone', active: true, proof }))).ok, true);
+
+  // Bob agreed to be Carol's device, not Alice's; and Carol can't vouch for Bob.
+  const forCarol = await signDeviceClaim(bob.signingKey, carol.id);
+  assert.equal((await verifyMessage(await link({ key: bob.id, name: 'Phone', active: true, proof: forCarol }))).reason, 'bad device proof');
+  const byCarol = await signDeviceClaim(carol.signingKey, alice.id);
+  assert.equal((await verifyMessage(await link({ key: bob.id, name: 'Phone', active: true, proof: byCarol }))).reason, 'bad device proof');
+
+  // Removing a device needs no proof; a log can't list itself.
+  assert.equal((await verifyMessage(await link({ key: bob.id, name: 'Phone', active: false, upTo: 0 }))).ok, true);
+  const self = await link({ key: alice.id, name: 'Me', active: false, upTo: 0 });
+  assert.equal((await verifyMessage(self)).ok, false);
 });

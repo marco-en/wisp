@@ -13,7 +13,8 @@
 
 import { Emitter } from '../core/emitter.js';
 import { ImageIndex, imagesOf } from '../core/images.js';
-import { followsOf } from './rooms.js';
+import { linkDevices } from '../core/devices.js';
+import { followsOf } from '../core/views.js';
 import { PRIORITY } from './blob-exchange.js';
 
 export const PREFETCH_MODES = Object.freeze(['always', 'unmetered', 'never']);
@@ -27,7 +28,7 @@ export class Media extends Emitter {
   #prefetch;
   #isMetered;
   #index;
-  #keepers = null; // Set(me + followed authors), rebuilt when our own log changes
+  #keepers = null; // Set(every log of me and of the people I follow), rebuilt when that may change
   #prefetchTimer = null;
   #unsubscribe = [];
 
@@ -99,7 +100,10 @@ export class Media extends Emitter {
 
   /** True for blobs that are never evicted: referenced by your posts or those of people you follow. */
   keeps(hash) {
-    this.#keepers ??= new Set([this.#me, ...followsOf(this.#store, this.#me).keys()]);
+    if (!this.#keepers) {
+      const links = linkDevices(this.#store);
+      this.#keepers = new Set([this.#me, ...followsOf(this.#store, this.#me).keys()].flatMap((person) => links.logsOf(person)));
+    }
     return this.#index.referencedBy(hash, this.#keepers);
   }
 
@@ -120,9 +124,10 @@ export class Media extends Emitter {
   #onMessage(entry) {
     const { author, type } = entry.msg;
     this.#index.add(entry);
-    if (author === this.#me) {
+    // A follow of ours, or a device joining someone's logs: who we keep images of may change.
+    if (type === 'device' || (type === 'follow' && this.#keepers?.has(author))) {
       this.#keepers = null;
-      if (type === 'follow') this.#schedulePrefetch(); // someone new to prefetch for
+      this.#schedulePrefetch(); // someone new to prefetch for
     }
     if (imagesOf(entry.msg).length && this.keeps(entry.msg.body.images[0].hash)) this.#schedulePrefetch();
   }

@@ -22,6 +22,10 @@
 //         'conn' (conn) for every connection added, before its hello,
 //         'rejected' ({ remote, status, author, reason }) for invalid or forked data.
 //
+// `author` in a hello is the log the sender writes: on a linked device (§3.2)
+// that is the device key, so a person's devices replicate with each other like
+// any two peers.
+//
 // For per-author rooms (DESIGN.md §6) the swarm also tracks, per connection,
 // which logs the remote holds (`holders`) and how useful it has been
 // (`evictOne`), and announces the logs we want but don't hold (`setWanted`).
@@ -125,7 +129,7 @@ export class Swarm extends Emitter {
    * requested from the peers already connected.
    */
   setWanted(authors) {
-    const next = new Set([...authors].filter((a) => isAuthorId(a) && a !== this.#identity.id));
+    const next = new Set([...authors].filter((a) => isAuthorId(a) && a !== this.#identity.author));
     const added = [...next].filter((a) => !this.#wanted.has(a));
     this.#wanted = next;
     if (!added.length) return;
@@ -182,7 +186,7 @@ export class Swarm extends Emitter {
     this.#send(record, {
       t: 'hello',
       v: PROTOCOL_VERSION,
-      author: this.#identity.id,
+      author: this.#identity.author,
       all: true, // open replication for now; social-distance sets come later
       have: this.#hello(),
       ...(this.#blobs && typeof conn.sendBlob === 'function' ? { blobs: true } : {}),
@@ -199,6 +203,7 @@ export class Swarm extends Emitter {
 
   #serves(record, author) {
     if (record.remote === author) return true;
+    // Our own room (our person's): peers that want our log are our followers.
     return author === this.#identity.id ? record.interest.has(author) : record.holds.has(author);
   }
 
@@ -247,7 +252,7 @@ export class Swarm extends Emitter {
 
   #onHello(record, frame) {
     if (record.remote) return;
-    const me = this.#identity.id;
+    const me = this.#identity.author;
     const remote = frame.author;
     const have = parseClock(frame.have);
     if (frame.v !== PROTOCOL_VERSION || !isAuthorId(remote) || remote === me || !have) {

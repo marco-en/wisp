@@ -13,6 +13,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { BACKUP_EXTENSION, BackupError, MAX_BACKUP_BYTES, MIN_PASSWORD_LENGTH } from '../../core/backup.js';
 import { shortId } from '../../core/views.js';
+import { messageCount } from '../../core/devices.js';
 import { plural } from '../lib/format.js';
 import { useMe, useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
@@ -44,7 +45,7 @@ function backupFileName(id, ts) {
 
 /** The Backup card of #/me: state of the last backup, download, restore. */
 export function BackupSection() {
-  const { backups, store, profileName } = useServices();
+  const { backups, store, profileName, identity } = useServices();
   const me = useMe();
   useViews(); // re-render when the log grows, so "out of date" shows
   const toast = useToast();
@@ -56,8 +57,18 @@ export function BackupSection() {
     toast('Identity restored from the backup.', 'success');
   }, [profileName, toast]);
 
+  if (!identity.isRoot) {
+    return (
+      <Section title="Backup" className="backup">
+        <Typography className="backup-status">
+          Backups are made on your main device, which holds your main key. A backup holds what you posted from every device.
+        </Typography>
+      </Section>
+    );
+  }
+
   const last = backups.last;
-  const seq = store.latest(me)?.seq ?? 0;
+  const seq = messageCount(store, me);
   let status = 'No backup yet. If this browser’s data is lost, so is your identity.';
   if (last && seq > last.seq) status = `Last backup: ${dateOf(last.at)}. You have posted, liked or followed since, so it is out of date.`;
   else if (last) status = `Last backup: ${dateOf(last.at)}. It is up to date.`;
@@ -216,7 +227,7 @@ export function RestoreDialog({ onClose }) {
 
   const sameIdentity = opened?.id === me;
   const current = views.profiles.get(me);
-  const ownMessages = store.latest(me)?.seq ?? 0;
+  const ownMessages = messageCount(store, me);
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" className="restore-dialog" slotProps={{ paper: { component: 'form', onSubmit: submit } }}>

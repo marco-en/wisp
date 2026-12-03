@@ -3,7 +3,9 @@
 import { Emitter } from '../src/core/emitter.js';
 import { Store } from '../src/core/store.js';
 import { MemoryBackend } from '../src/core/memory-backend.js';
-import { createIdentity } from '../src/core/identity.js';
+import { createIdentity, identityFromKeyPairs } from '../src/core/identity.js';
+import { generateSigningKeyPair } from '../src/core/crypto.js';
+import { signDeviceClaim } from '../src/core/feed.js';
 import { Swarm } from '../src/net/swarm.js';
 import { BlobStore } from '../src/core/blobs.js';
 import { hashB64url } from '../src/core/crypto.js';
@@ -69,6 +71,17 @@ export function connPair() {
   a.other = b;
   b.other = a;
   return [a, b];
+}
+
+/**
+ * A new device of `root` (an identity on its main device): its identity, and
+ * the body of the device message that links it, for the root to publish.
+ */
+export async function createDevice(root, name = 'Phone') {
+  const signing = await generateSigningKeyPair();
+  const identity = await identityFromKeyPairs({ signing, encryption: root.keyPairs.encryption, root: root.id });
+  const link = { key: identity.author, name, active: true, proof: await signDeviceClaim(signing.privateKey, root.id) };
+  return { identity, link };
 }
 
 /** A node: identity + store + swarm. */
