@@ -1,10 +1,16 @@
-# P2P Social — Design
+# Wisp — Design
 
 Status: draft · Last updated: 2026-12-02
 
 A serverless social network that runs entirely in the browser. Peers connect over
 WebRTC, store data in IndexedDB, and sign (and where needed, encrypt) everything
 with WebCrypto.
+
+The project was first called p2p-social. Protocol and storage identifiers keep that
+prefix (`p2p-social/v1` namespace and room hashes, the sealed-box HKDF info, IndexedDB
+database and Web Lock names, the `p2ps1.` invite-code prefix). Changing them would cut
+existing peers off from the network and lose identities stored in browsers, so they stay
+as they are until the next protocol version.
 
 ---
 

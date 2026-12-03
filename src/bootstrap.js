@@ -69,7 +69,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   if (!(await isSupported())) {
     throw new BootError(
       'This browser is not supported',
-      'p2p·social needs Ed25519 and X25519 in the Web Crypto API. Use a current version of Chrome, Edge, Firefox or Safari.',
+      'Wisp needs Ed25519 and X25519 in the Web Crypto API. Use a current version of Chrome, Edge, Firefox or Safari.',
     );
   }
   if (!(await lockProfile(profileName))) {
@@ -79,7 +79,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
     );
   }
 
-  if (profileName !== 'default') document.title = `${profileName} · p2p·social`;
+  if (profileName !== 'default') document.title = `${profileName} · Wisp`;
 
   const backend = new IdbBackend(`p2p-social/${profileName}`);
   await backend.open();

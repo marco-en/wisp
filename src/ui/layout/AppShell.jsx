@@ -81,11 +81,7 @@ function TopBar() {
           className="brand"
           sx={{ fontWeight: 750, fontSize: '1.15rem', letterSpacing: '-0.02em', color: 'inherit', textDecoration: 'none', mr: 'auto' }}
         >
-          p2p
-          <Box component="span" sx={{ color: 'primary.main', px: '0.05em' }}>
-            ·
-          </Box>
-          social
+          wisp
         </Typography>
         <Chip
           component={RouterLink}

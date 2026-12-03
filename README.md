@@ -1,6 +1,6 @@
-# p2p-social
+# Wisp
 
-A serverless peer-to-peer social network that runs in the browser: WebRTC between
+Wisp is a serverless peer-to-peer social network that runs in the browser: WebRTC between
 peers, IndexedDB for storage, WebCrypto for signatures and encryption. The interface
 is React + Material UI, built with Vite; the core and networking layers are plain
 ES modules with no dependencies.

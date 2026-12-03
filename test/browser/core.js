@@ -17,7 +17,7 @@ function deleteDatabase(name) {
 }
 
 async function withDatabase(fn) {
-  const name = `p2p-social-test-${randomId(8)}`;
+  const name = `wisp-test-${randomId(8)}`;
   try {
     await fn(name);
   } finally {

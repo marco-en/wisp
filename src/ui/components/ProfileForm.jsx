@@ -41,7 +41,7 @@ export function ProfileForm({ welcome = false }) {
         {welcome ? (
           <>
             <Typography variant="h1" gutterBottom>
-              Welcome to p2p·social
+              Welcome to Wisp
             </Typography>
             <Typography sx={{ mb: 2 }}>
               There is no account and no server. Your identity is a key pair created in this browser, and posts travel directly

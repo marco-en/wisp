@@ -76,7 +76,7 @@ function connect(wsUrl) {
 
 /** Launch a headless Chrome with a fresh, temporary profile. */
 export async function launchChrome({ args = [] } = {}) {
-  const profileDir = await mkdtemp(path.join(os.tmpdir(), 'p2p-social-chrome-'));
+  const profileDir = await mkdtemp(path.join(os.tmpdir(), 'wisp-chrome-'));
   const chrome = spawn(
     findChrome(),
     ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profileDir}`, '--no-first-run', '--no-default-browser-check', ...args, 'about:blank'],

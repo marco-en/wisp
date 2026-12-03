@@ -1,5 +1,5 @@
 {
-  "name": "p2p-social",
+  "name": "wisp",
   "version": "0.1.0",
   "private": true,
   "description": "Serverless peer-to-peer social network in the browser: WebRTC, IndexedDB, WebCrypto. UI in React + Material UI.",
