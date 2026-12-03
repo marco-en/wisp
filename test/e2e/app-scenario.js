@@ -3,6 +3,7 @@
 // (never real trackers). Run by scripts/test-browser.js.
 
 import path from 'node:path';
+import { createIdentity } from '../../src/core/identity.js';
 
 const js = (value) => JSON.stringify(value);
 
@@ -143,7 +144,34 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
         `[...document.querySelectorAll('.status-list li')].some((li) => li.querySelector('.author')?.textContent === 'Bob' && ['this browser', 'internet'].includes(li.querySelector('.badge')?.textContent))`,
         { message: 'bob in peers list' },
       );
-      await alice.page.waitFor(`document.querySelector('.status-list .dot.open')`, { message: 'mock tracker connected' });
+      await alice.page.waitFor(`document.querySelector('.status-list.trackers .dot.open')`, { message: 'mock tracker connected' });
+    });
+
+    await step("bob is in alice's author room because he follows her, and in his own", async () => {
+      await bob.go('#/me');
+      await bob.page.waitFor(`document.querySelector('.full-id')`, { message: "bob's id" });
+      const bobId = await bob.text('.full-id');
+      await bob.go('#/network');
+      const room = (id) => `document.querySelector('.rooms li[data-author="${id}"] .badge')?.textContent`;
+      await bob.page.waitFor(`${room(aliceId)} === 'following'`, { message: "alice's room at bob" });
+      await bob.page.waitFor(`${room(bobId)} === 'your room'`, { message: "bob's own room" });
+      // Alice is connected to bob, who wants her log: her own room counts him.
+      await alice.page.waitFor(
+        `document.querySelector('.rooms li[data-author="${aliceId}"] .room-count')?.textContent.startsWith('1 connected')`,
+        { message: "bob counted in alice's own room" },
+      );
+    });
+
+    await step("opening an unknown person's profile looks for them in their room", async () => {
+      const { id } = await createIdentity(); // nobody has anything from this person
+      await bob.go(`#/u/${id}`);
+      await bob.page.waitFor(`document.querySelector('.person .searching')?.textContent.startsWith('Looking for their posts')`, {
+        message: 'searching notice',
+      });
+      await bob.go('#/network');
+      await bob.page.waitFor(`document.querySelector('.rooms li[data-author="${id}"] .badge')?.textContent === 'viewed recently'`, {
+        message: 'on-demand room kept after leaving the profile',
+      });
     });
 
     await step('a second tab with the same profile is refused', async () => {

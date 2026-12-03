@@ -628,6 +628,16 @@ label {
   margin-left: auto;
 }
 
+.status-list .muted + .muted {
+  margin-left: 0;
+}
+
+.muted.searching {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .dot {
   flex: none;
   width: 0.55rem;

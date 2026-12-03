@@ -14,6 +14,10 @@
 //
 // Events: 'peers' (connection set or identities changed),
 //         'rejected' ({ remote, status, author, reason }) for invalid or forked data.
+//
+// For per-author rooms (DESIGN.md §6) the swarm also tracks, per connection,
+// which logs the remote holds (`holders`) and how useful it has been
+// (`evictOne`), and announces the logs we want but don't hold (`setWanted`).
 
 import { Emitter } from '../core/emitter.js';
 import { isAuthorId } from '../core/feed.js';
@@ -43,6 +47,7 @@ export class Swarm extends Emitter {
   #identity;
   #helloTimeout;
   #records = new Map(); // conn -> per-connection state
+  #wanted = new Set(); // authors we want even if we hold nothing of them yet
   #unsubscribe;
 
   constructor(store, identity, { helloTimeout = HELLO_TIMEOUT_MS } = {}) {
@@ -67,7 +72,57 @@ export class Swarm extends Emitter {
       source: r.conn.source,
       topic: r.conn.topic,
       since: r.since,
+      received: r.received,
     }));
+  }
+
+  /**
+   * Number of identified connections that can serve `author`'s log: the author
+   * themselves, or a peer that holds it. For our own id, peers that want our
+   * log count too (they are our followers).
+   */
+  holders(author) {
+    let count = 0;
+    for (const r of this.#records.values()) {
+      if (r.remote && !r.closed && this.#serves(r, author)) count++;
+    }
+    return count;
+  }
+
+  /**
+   * Declare the logs we want besides those we hold (followed and viewed
+   * authors). They go into every hello with seq 0; newly wanted ones are
+   * requested from the peers already connected.
+   */
+  setWanted(authors) {
+    const next = new Set([...authors].filter((a) => isAuthorId(a) && a !== this.#identity.id));
+    const added = [...next].filter((a) => !this.#wanted.has(a));
+    this.#wanted = next;
+    if (!added.length) return;
+    const have = Object.fromEntries(added.map((a) => [a, this.#store.latest(a)?.seq ?? 0]));
+    for (const record of this.#records.values()) {
+      if (record.remote) this.#send(record, { t: 'want', have });
+    }
+  }
+
+  /**
+   * Close the least useful identified connection to make room for a new one.
+   * Never closes the last connection serving one of `protectedAuthors`, nor a
+   * connection for which `keep(conn)` is true. Returns whether one was closed.
+   */
+  evictOne({ protectedAuthors = [], keep = () => false } = {}) {
+    const records = [...this.#records.values()].filter((r) => r.remote && !r.closed);
+    const sole = new Set();
+    for (const author of protectedAuthors) {
+      const serving = records.filter((r) => this.#serves(r, author));
+      if (serving.length === 1) sole.add(serving[0]);
+    }
+    const candidates = records.filter((r) => !sole.has(r) && !keep(r.conn));
+    if (!candidates.length) return false;
+    // Fewest messages contributed, then longest since the last one, then newest.
+    candidates.sort((a, b) => a.received - b.received || a.lastReceived - b.lastReceived || b.since - a.since);
+    candidates[0].conn.close();
+    return true;
   }
 
   /** Start replicating over an open connection. */
@@ -78,7 +133,10 @@ export class Swarm extends Emitter {
       remote: null, // author id, once hello arrives
       all: false, // remote wants every log we hold
       interest: new Set(), // authors the remote holds or wants
+      holds: new Set(), // authors the remote holds at least one message of
       wants: new Map(), // author -> { have, at }: our recent want requests
+      received: 0, // new messages this connection gave us
+      lastReceived: 0,
       queue: Promise.resolve(),
       since: Date.now(),
       closed: false,
@@ -92,10 +150,28 @@ export class Swarm extends Emitter {
       t: 'hello',
       v: PROTOCOL_VERSION,
       author: this.#identity.id,
-      all: true, // open replication for now; social-distance sets come in milestone 5
-      have: this.#store.clock(),
+      all: true, // open replication for now; social-distance sets come later
+      have: this.#hello(),
     });
     this.emit('peers');
+  }
+
+  #hello() {
+    const have = this.#store.clock();
+    for (const author of this.#wanted) have[author] ??= 0;
+    return have;
+  }
+
+  #serves(record, author) {
+    if (record.remote === author) return true;
+    return author === this.#identity.id ? record.interest.has(author) : record.holds.has(author);
+  }
+
+  #learn(record, clock) {
+    for (const [author, seq] of clock) {
+      record.interest.add(author);
+      if (seq > 0) record.holds.add(author);
+    }
   }
 
   /** Close every connection and stop listening to the store. */
@@ -161,7 +237,7 @@ export class Swarm extends Emitter {
     clearTimeout(record.helloTimer);
     record.remote = remote;
     record.all = frame.all === true;
-    for (const author of have.keys()) record.interest.add(author);
+    this.#learn(record, have);
     this.emit('peers');
     this.#sendMissingFor(record, have, record.all);
   }
@@ -176,13 +252,18 @@ export class Swarm extends Emitter {
       switch (result.status) {
         case 'added':
           record.interest.add(result.author);
+          record.holds.add(result.author);
+          record.received++;
+          record.lastReceived = now;
           added.push(result.entry.msg);
           break;
         case 'duplicate':
           record.interest.add(result.author);
+          record.holds.add(result.author);
           break;
         case 'gap': {
           record.interest.add(result.author);
+          record.holds.add(result.author);
           const last = record.wants.get(result.author);
           if (!last || last.have !== result.have || now - last.at > WANT_THROTTLE_MS) {
             want[result.author] = result.have;
@@ -205,7 +286,7 @@ export class Swarm extends Emitter {
   #sendMissing(record, value, includeUnlisted) {
     const clock = parseClock(value);
     if (!clock) return;
-    for (const author of clock.keys()) record.interest.add(author);
+    this.#learn(record, clock);
     this.#sendMissingFor(record, clock, includeUnlisted);
   }
 

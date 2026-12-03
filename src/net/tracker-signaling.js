@@ -7,10 +7,13 @@
 // Discovery interface: join(topic), leave(topic), stop(), status(),
 // events 'peer' (peer, topic) and 'status'.
 //
-// To avoid glare (both sides dialing at once), the peer with the smaller
-// tracker peer id always initiates: we only answer offers from smaller ids and
-// only accept answers from larger ids. Our offers that reach a smaller peer
-// simply go unanswered and expire.
+// Offers are expensive (one RTCPeerConnection and ICE gathering each), so a
+// room only makes them when its `demand` says it needs peers and the tracker
+// reports somebody else in the room. Rooms that need nobody still announce
+// without offers, so others can find us.
+//
+// Either side may dial. If both dial each other at once (glare), both keep the
+// connection initiated by the smaller tracker peer id.
 
 import { Emitter } from '../core/emitter.js';
 import { randomId } from '../core/encoding.js';
@@ -26,6 +29,8 @@ const MAX_INTERVAL_MS = 120_000;
 const RECONNECT_BASE_MS = 2_000;
 const RECONNECT_MAX_MS = 60_000;
 const MAX_TRACKER_MESSAGE_CHARS = 256 * 1024;
+const MAX_PENDING_OFFERS = 30;
+const REANNOUNCE_DELAY_MS = 250;
 
 const isTrackerId = (v) => typeof v === 'string' && v.length === 20;
 
@@ -38,12 +43,16 @@ export async function infoHashFor(topic) {
 export class TrackerSignaling extends Emitter {
   #createPeer;
   #canConnect;
+  #demand;
+  #makeRoom;
   #namespace;
   #trackerUrls;
-  #offersPerAnnounce;
   #minInterval;
   #sockets = new Map(); // url -> socket state
-  #rooms = new Map(); // topic -> { topic, infoHash, timers: Map(url -> timeout), announced: Set(url) }
+  // topic -> { topic, infoHash, timers: Map(url -> timeout), announced: Set(url),
+  //            others: Map(url -> other peers in the room, as last reported),
+  //            lastOffers: Map(url -> offers sent in our last announce) }
+  #rooms = new Map();
   #pending = new Map(); // offer id -> { peer, room }
   #peers = new Map(); // remote tracker peer id -> Peer
   #stopped = false;
@@ -51,28 +60,50 @@ export class TrackerSignaling extends Emitter {
   /**
    * @param {object}   options
    * @param {Function} options.createPeer        ({ initiator }) => Peer
-   * @param {Function} [options.canConnect]      () => boolean
+   * @param {Function} [options.canConnect]      () => boolean: room for one more connection
+   * @param {Function} [options.demand]          (topic) => offers this room wants now (0 = enough peers)
+   * @param {Function} [options.makeRoom]        (topic) => void: called when a room wants peers
+   *                                             but canConnect() is false (e.g. to evict one)
    * @param {string}   [options.namespace]
    * @param {string[]} [options.trackers]        ws(s):// URLs
-   * @param {number}   [options.offersPerAnnounce]
+   * @param {number}   [options.offersPerAnnounce]  default demand of every room
    * @param {number}   [options.minAnnounceInterval]  ms; lower only in tests
    */
   constructor({
     createPeer,
     canConnect = () => true,
+    offersPerAnnounce = 3,
+    demand = () => offersPerAnnounce,
+    makeRoom = () => {},
     namespace = 'p2p-social/v1',
     trackers = DEFAULT_TRACKERS,
-    offersPerAnnounce = 3,
     minAnnounceInterval = DEFAULT_MIN_INTERVAL_MS,
   }) {
     super();
     this.peerId = randomId(20);
     this.#createPeer = createPeer;
     this.#canConnect = canConnect;
+    this.#demand = demand;
+    this.#makeRoom = makeRoom;
     this.#namespace = namespace;
     this.#trackerUrls = [...new Set(trackers)];
-    this.#offersPerAnnounce = offersPerAnnounce;
     this.#minInterval = minAnnounceInterval;
+  }
+
+  /** Topics currently joined. */
+  topics() {
+    return [...this.#rooms.keys()];
+  }
+
+  /**
+   * Other peers in a room, as the trackers last reported (the largest count
+   * across trackers), or null before any tracker has answered.
+   */
+  occupancy(topic) {
+    const room = this.#rooms.get(topic);
+    if (!room || room.others.size === 0) return null;
+    const counts = [...room.others.values()].filter(Number.isFinite);
+    return counts.length ? Math.max(...counts) : null;
   }
 
   /** [{ url, state: 'connecting' | 'open' | 'closed', error }] */
@@ -86,7 +117,7 @@ export class TrackerSignaling extends Emitter {
 
   async join(topic) {
     if (this.#stopped || this.#rooms.has(topic)) return;
-    const room = { topic, infoHash: null, timers: new Map(), announced: new Set() };
+    const room = { topic, infoHash: null, timers: new Map(), announced: new Set(), others: new Map(), lastOffers: new Map() };
     this.#rooms.set(topic, room);
     room.infoHash = await infoHashFor(`${this.#namespace}/${topic}`);
     if (this.#rooms.get(topic) !== room) return; // left while hashing
@@ -150,6 +181,7 @@ export class TrackerSignaling extends Emitter {
       this.emit('status');
       for (const room of this.#rooms.values()) {
         room.announced.delete(url); // a new connection needs a fresh 'started'
+        room.others.delete(url);
         if (room.infoHash) this.#announce(socket, room);
       }
     };
@@ -181,7 +213,16 @@ export class TrackerSignaling extends Emitter {
 
   async #announce(socket, room) {
     clearTimeout(room.timers.get(socket.url));
-    const count = this.#canConnect() ? this.#offersPerAnnounce : 0;
+    room.timers.delete(socket.url);
+    const demand = Math.max(0, this.#demand(room.topic) | 0);
+    // Until this tracker has told us who else is in the room, announce without
+    // offers: its reply carries the room size, and we re-announce if needed.
+    const others = room.others.get(socket.url);
+    let count = others === undefined ? 0 : Math.min(demand, others);
+    if (count > 0 && !this.#canConnect()) this.#makeRoom(room.topic);
+    if (!this.#canConnect()) count = 0;
+    count = Math.max(0, Math.min(count, MAX_PENDING_OFFERS - this.#pending.size));
+
     const offers = (await Promise.all(Array.from({ length: count }, () => this.#createOffer(room)))).filter(Boolean);
     if (this.#rooms.get(room.topic) !== room || socket.ws?.readyState !== 1) {
       for (const { offer_id: id } of offers) this.#pending.get(id)?.peer.close();
@@ -189,6 +230,7 @@ export class TrackerSignaling extends Emitter {
     }
     const first = !room.announced.has(socket.url);
     room.announced.add(socket.url);
+    room.lastOffers.set(socket.url, offers.length);
     this.#send(socket, {
       action: 'announce',
       info_hash: room.infoHash,
@@ -197,9 +239,20 @@ export class TrackerSignaling extends Emitter {
       offers,
       ...(first ? { event: 'started' } : {}),
     });
-    // Announce at the minimum interval until we have a connection, then follow the tracker.
-    const interval = this.#peers.size === 0 ? this.#minInterval : socket.interval;
+    // Rooms that still need peers announce often; the others follow the tracker.
+    const interval = demand > 0 ? this.#minInterval : socket.interval;
     room.timers.set(socket.url, setTimeout(() => this.#announce(socket, room), interval));
+  }
+
+  /** A tracker reported the room size: dial now if we held back for lack of information. */
+  #onRoomSize(socket, room, others) {
+    const before = room.others.get(socket.url);
+    room.others.set(socket.url, others);
+    this.emit('status');
+    if (others === 0 || before === others || room.lastOffers.get(socket.url) > 0) return;
+    if (!room.timers.has(socket.url) || this.#demand(room.topic) <= 0) return;
+    clearTimeout(room.timers.get(socket.url));
+    room.timers.set(socket.url, setTimeout(() => this.#announce(socket, room), REANNOUNCE_DELAY_MS));
   }
 
   async #createOffer(room) {
@@ -235,16 +288,24 @@ export class TrackerSignaling extends Emitter {
     if (Number.isFinite(msg.interval)) {
       socket.interval = Math.min(MAX_INTERVAL_MS, Math.max(this.#minInterval, msg.interval * 1000));
     }
-    if (msg.action !== 'announce' || !isTrackerId(msg.peer_id) || msg.peer_id === this.peerId) return;
+    if (msg.action !== 'announce') return;
     const room = [...this.#rooms.values()].find((r) => r.infoHash && r.infoHash === msg.info_hash);
     if (!room) return;
-    if (msg.offer && isTrackerId(msg.offer_id)) this.#onOffer(socket, room, msg);
-    else if (msg.answer && isTrackerId(msg.offer_id)) this.#onAnswer(msg);
+    if (msg.offer === undefined && msg.answer === undefined) {
+      // The reply to our announce. complete + incomplete counts us too; a
+      // tracker that sends no counts is treated as "maybe someone is there".
+      const total = (msg.complete ?? NaN) + (msg.incomplete ?? NaN);
+      this.#onRoomSize(socket, room, Number.isFinite(total) ? Math.max(0, total - 1) : Infinity);
+      return;
+    }
+    if (!isTrackerId(msg.peer_id) || msg.peer_id === this.peerId || !isTrackerId(msg.offer_id)) return;
+    if (msg.offer) this.#onOffer(socket, room, msg);
+    else if (msg.answer) this.#onAnswer(msg);
   }
 
   async #onOffer(socket, room, msg) {
     const remote = msg.peer_id;
-    if (remote > this.peerId || this.#peers.has(remote) || !this.#canConnect()) return;
+    if (this.#peers.has(remote) || !this.#canConnect()) return;
     const peer = this.#createPeer({ initiator: false });
     this.#track(remote, peer);
     this.emit('peer', peer, room.topic);
@@ -266,9 +327,19 @@ export class TrackerSignaling extends Emitter {
   async #onAnswer(msg) {
     const pending = this.#pending.get(msg.offer_id);
     const remote = msg.peer_id;
-    if (!pending || remote < this.peerId) return;
+    if (!pending) return;
     this.#pending.delete(msg.offer_id);
-    if (this.#peers.has(remote) || !this.#canConnect()) {
+    const existing = this.#peers.get(remote);
+    if (existing) {
+      // We answered their offer while they answered ours. Both sides keep the
+      // connection initiated by the smaller tracker peer id.
+      if (this.peerId < remote && !existing.initiator) {
+        existing.close();
+      } else {
+        pending.peer.close();
+        return;
+      }
+    } else if (!this.#canConnect()) {
       pending.peer.close();
       return;
     }

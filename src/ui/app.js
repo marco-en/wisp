@@ -10,6 +10,7 @@
 import { h, plural, timeAgo, avatar, copyText } from './dom.js';
 import { buildViews, shortId, sortTime } from '../core/views.js';
 import { isAuthorId, LIMITS } from '../core/feed.js';
+import { AUTHOR_TOPIC_PREFIX } from '../net/network.js';
 
 const TABS = [
   { id: 'home', label: 'Home' },
@@ -24,6 +25,7 @@ const RENDER_DELAY_MS = 50;
 const CLOCK_TICK_MS = 30_000;
 
 const SOURCE_LABELS = { internet: 'internet', local: 'this browser', manual: 'invite' };
+const ROOM_REASONS = { own: 'your room', viewing: 'viewing', follow: 'following', recent: 'viewed recently', leaving: 'leaving' };
 
 function parseRoute(hash) {
   const [section, arg] = hash.replace(/^#\/?/, '').split('/');
@@ -46,6 +48,7 @@ export class App {
   #store;
   #swarm;
   #network;
+  #rooms;
   #identity;
   #settings;
   #saveSettings;
@@ -68,11 +71,12 @@ export class App {
   #composerEl = null;
   #inviteEl = null;
 
-  constructor({ root, store, swarm, network, identity, settings, saveSettings, profileName }) {
+  constructor({ root, store, swarm, network, rooms = null, identity, settings, saveSettings, profileName }) {
     this.#root = root;
     this.#store = store;
     this.#swarm = swarm;
     this.#network = network;
+    this.#rooms = rooms;
     this.#identity = identity;
     this.#settings = settings;
     this.#saveSettings = saveSettings;
@@ -89,6 +93,7 @@ export class App {
     this.#store.on('message', () => this.#scheduleRender());
     this.#swarm.on('peers', () => this.#scheduleRender());
     this.#network.on('status', () => this.#scheduleRender());
+    this.#rooms?.on('change', () => this.#scheduleRender());
     setInterval(() => this.#scheduleRender(), CLOCK_TICK_MS);
     this.#onRoute();
   }
@@ -121,6 +126,7 @@ export class App {
   #onRoute() {
     const route = parseRoute(location.hash);
     this.#route = route.tab === 'person' && route.id === this.#me ? { tab: 'me' } : route;
+    this.#rooms?.view(this.#route.tab === 'person' ? this.#route.id : null);
     this.#limit = PAGE_SIZE;
     this.#views = buildViews(this.#store, this.#me);
     this.#renderHead();
@@ -354,7 +360,11 @@ export class App {
           if (id === this.#me) return this.#toast("That's your own ID.", 'error');
           if (await this.#publish('follow', { target: id, following: true })) {
             input.value = '';
-            this.#toast('Followed. Their posts appear once a connected peer has them.');
+            this.#toast(
+              this.#searching()
+                ? 'Followed. Looking for people who have their posts…'
+                : 'Followed. Their posts appear once a connected peer has them.',
+            );
           }
         },
       },
@@ -424,10 +434,30 @@ export class App {
           { class: 'meta' },
           `${plural(posts.length, 'post')} · ${plural(v.followersOf(author).size, 'follower')} · ${v.followingOf(author).size} following`,
         ),
-        this.#store.latest(author) ? null : h('p', { class: 'muted' }, 'Nothing from this person has reached this device yet.'),
+        this.#store.latest(author) ? null : this.#notReachedYet(author),
       ),
       ...this.#postList(posts, 'No posts yet.'),
     ];
+  }
+
+  /** Whether rooms are actively looking for the people we follow and view. */
+  #searching() {
+    return Boolean(this.#rooms?.enabled && this.#network.internetEnabled);
+  }
+
+  #notReachedYet(author) {
+    if (!this.#searching() || !this.#network.inRoom(author)) {
+      return h('p', { class: 'muted' }, 'Nothing from this person has reached this device yet.');
+    }
+    const others = this.#network.rooms().find((r) => r.author === author)?.others;
+    return h(
+      'p',
+      { class: 'muted searching' },
+      h('span', { class: 'dot connecting' }),
+      Number.isFinite(others) && others > 0
+        ? `Looking for their posts: ${plural(others, 'peer')} in their room, connecting…`
+        : 'Looking for their posts. Nobody who has them is online right now; this page fills in as soon as someone is.',
+    );
   }
 
   #idLine(id) {
@@ -541,6 +571,12 @@ export class App {
           (on) => (on ? this.#network.enableInternet() : this.#network.disableInternet()),
         ),
         toggle(
+          'rooms',
+          'Author rooms',
+          "Find the people you follow: join a tracker room for each of them (and for yourself), where everyone who has their posts meets. Trackers learn whose posts your IP address is interested in.",
+          (on) => this.#rooms?.setEnabled(on),
+        ),
+        toggle(
           'local',
           'Tabs in this browser',
           'Connect to other tabs of this browser. Open the app with ?profile=<name> to give a tab its own identity.',
@@ -568,7 +604,7 @@ export class App {
         this.#network.internetEnabled
           ? h(
               'ul',
-              { class: 'status-list' },
+              { class: 'status-list trackers' },
               this.#network.trackerStatus().map((t) =>
                 h(
                   'li',
@@ -581,6 +617,7 @@ export class App {
             )
           : h('p', { class: 'muted' }, 'Internet discovery is off.'),
       ),
+      this.#roomsCard(),
       h(
         'section',
         { class: 'card' },
@@ -598,8 +635,50 @@ export class App {
     ];
   }
 
+  #roomsCard() {
+    if (!this.#rooms) return null;
+    const rooms = this.#network.rooms();
+    let content;
+    if (!this.#rooms.enabled) content = h('p', { class: 'muted' }, 'Author rooms are off.');
+    else if (!rooms.length) content = h('p', { class: 'muted' }, 'No rooms yet.');
+    else {
+      const order = (r) => (r.author === this.#me ? 0 : 1);
+      rooms.sort((a, b) => order(a) - order(b));
+      content = h(
+        'ul',
+        { class: 'status-list rooms' },
+        rooms.map((room) => {
+          const name = this.#views.nameOf(room.author);
+          const reason = this.#rooms.reason(room.author);
+          return h(
+            'li',
+            { dataset: { author: room.author } },
+            h('span', { class: `dot ${room.holders ? 'open' : this.#network.internetEnabled ? 'connecting' : 'off'}` }),
+            room.author === this.#me
+              ? h('span', { class: 'author' }, 'You')
+              : h('a', { class: 'author', href: `#/u/${room.author}` }, nameNode(name)),
+            h('span', { class: 'badge' }, ROOM_REASONS[reason] ?? reason ?? ''),
+            h(
+              'span',
+              { class: 'muted room-count' },
+              `${room.holders} connected` + (room.others === null ? '' : ` · ${Number.isFinite(room.others) ? room.others : '?'} in room`),
+            ),
+          );
+        }),
+      );
+    }
+    return h(
+      'section',
+      { class: 'card' },
+      h('h2', null, `Author rooms (${rooms.length})`),
+      h('p', { class: 'muted' }, 'Tracker rooms where the people who have someone’s posts meet. "Connected" counts peers you are linked to that have them.'),
+      content,
+    );
+  }
+
   #peerRow(peer) {
     const name = peer.remote ? this.#views.nameOf(peer.remote) : null;
+    const roomAuthor = peer.topic?.startsWith(AUTHOR_TOPIC_PREFIX) ? peer.topic.slice(AUTHOR_TOPIC_PREFIX.length) : null;
     return h(
       'li',
       null,
@@ -609,6 +688,9 @@ export class App {
         : h('span', { class: 'muted' }, 'Handshaking…'),
       peer.remote ? h('span', { class: 'id mono' }, shortId(peer.remote)) : null,
       h('span', { class: 'badge' }, SOURCE_LABELS[peer.source] ?? peer.source ?? 'unknown'),
+      roomAuthor
+        ? h('span', { class: 'muted via' }, roomAuthor === this.#me ? 'via your room' : `via ${this.#views.nameOf(roomAuthor) ?? shortId(roomAuthor)}’s room`)
+        : null,
       h('span', { class: 'muted' }, timeAgo(peer.since)),
     );
   }

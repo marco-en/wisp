@@ -1,7 +1,13 @@
 // Wires discovery mechanisms to the swarm: creates peers, enforces the
 // connection limit, and hands every peer that opens to the swarm.
 //
-// Events: 'status' when a discovery mechanism is switched on or off.
+// Tracker topics are the global room and per-author rooms (DESIGN.md §6):
+// `author:<id>` holds the author and everyone replicating their log. Each room
+// dials until it has enough peers serving it (the global room counts every
+// connection; an author room counts connections that hold that author's log).
+//
+// Events: 'status' when a discovery mechanism is switched on or off, a room is
+// joined or left, or tracker state changes.
 
 import { Emitter } from '../core/emitter.js';
 import { Peer, DEFAULT_ICE_SERVERS } from './peer.js';
@@ -10,7 +16,14 @@ import { TrackerSignaling, DEFAULT_TRACKERS } from './tracker-signaling.js';
 import { encodeSignal, decodeSignal } from './manual-signaling.js';
 
 const DEFAULT_MAX_PEERS = 30;
-const GLOBAL_TOPIC = 'global';
+const DEFAULT_GLOBAL_TARGET = 8;
+const DEFAULT_ROOM_TARGET = 2;
+const GLOBAL_OFFERS = 3;
+const ROOM_OFFERS = 2;
+export const GLOBAL_TOPIC = 'global';
+export const AUTHOR_TOPIC_PREFIX = 'author:';
+export const authorTopic = (author) => AUTHOR_TOPIC_PREFIX + author;
+const authorOf = (topic) => (topic?.startsWith(AUTHOR_TOPIC_PREFIX) ? topic.slice(AUTHOR_TOPIC_PREFIX.length) : null);
 // People copy invite codes back and forth by hand; give them time.
 const MANUAL_CONNECT_TIMEOUT_MS = 15 * 60_000;
 
@@ -21,7 +34,11 @@ export class Network extends Emitter {
   #namespace;
   #trackers;
   #trackerOptions;
+  #globalTarget;
+  #roomTarget;
+  #joinGlobal;
   #pending = new Set(); // peers created but not open yet
+  #rooms = new Set(); // author ids whose rooms we are in
   #local = null;
   #tracker = null;
 
@@ -29,6 +46,9 @@ export class Network extends Emitter {
    * @param {object}   options
    * @param {Swarm}    options.swarm
    * @param {number}   [options.maxPeers]        limit on open + connecting peers
+   * @param {number}   [options.globalTarget]    the global room stops dialing at this many connections
+   * @param {number}   [options.roomTarget]      an author room stops dialing at this many holders
+   * @param {boolean}  [options.joinGlobal]      join the global tracker room (tests turn it off)
    * @param {Array}    [options.iceServers]
    * @param {string}   [options.namespace]       separates networks (see DESIGN.md §13)
    * @param {string[]} [options.trackers]        WebTorrent tracker URLs
@@ -37,6 +57,9 @@ export class Network extends Emitter {
   constructor({
     swarm,
     maxPeers = DEFAULT_MAX_PEERS,
+    globalTarget = DEFAULT_GLOBAL_TARGET,
+    roomTarget = DEFAULT_ROOM_TARGET,
+    joinGlobal = true,
     iceServers = DEFAULT_ICE_SERVERS,
     namespace = 'p2p-social/v1',
     trackers = DEFAULT_TRACKERS,
@@ -45,6 +68,9 @@ export class Network extends Emitter {
     super();
     this.#swarm = swarm;
     this.#maxPeers = maxPeers;
+    this.#globalTarget = globalTarget;
+    this.#roomTarget = roomTarget;
+    this.#joinGlobal = joinGlobal;
     this.#iceServers = iceServers;
     this.#namespace = namespace;
     this.#trackers = trackers;
@@ -52,6 +78,55 @@ export class Network extends Emitter {
   }
 
   canConnect = () => this.#swarm.size + this.#pending.size < this.#maxPeers;
+
+  // ------------------------------------------------------------ per-author rooms
+
+  /** Join `author`'s room: find peers who have their log. */
+  joinRoom(author) {
+    if (this.#rooms.has(author)) return;
+    this.#rooms.add(author);
+    this.#tracker?.join(authorTopic(author));
+    this.emit('status');
+  }
+
+  /** Leave `author`'s room. Established connections stay open. */
+  leaveRoom(author) {
+    if (!this.#rooms.delete(author)) return;
+    this.#tracker?.leave(authorTopic(author));
+    this.emit('status');
+  }
+
+  inRoom(author) {
+    return this.#rooms.has(author);
+  }
+
+  /**
+   * [{ author, holders, others }]: connected peers serving the room, and other
+   * peers in it as the trackers report (null if unknown or internet is off).
+   */
+  rooms() {
+    return [...this.#rooms].map((author) => ({
+      author,
+      holders: this.#swarm.holders(author),
+      others: this.#tracker?.occupancy(authorTopic(author)) ?? null,
+    }));
+  }
+
+  #demand = (topic) => {
+    if (topic === GLOBAL_TOPIC) return this.#swarm.size < this.#globalTarget ? GLOBAL_OFFERS : 0;
+    const author = authorOf(topic);
+    return author && this.#swarm.holders(author) < this.#roomTarget ? ROOM_OFFERS : 0;
+  };
+
+  /** A room with nobody serving it may push out the least useful connection. */
+  #makeRoom = (topic) => {
+    const author = authorOf(topic);
+    if (!author || this.#swarm.holders(author) > 0) return;
+    this.#swarm.evictOne({
+      protectedAuthors: [...this.#rooms],
+      keep: (conn) => conn.source !== 'internet', // invites and tabs were set up on purpose
+    });
+  };
 
   get localEnabled() {
     return this.#local !== null;
@@ -78,12 +153,15 @@ export class Network extends Emitter {
       ...this.#trackerOptions,
       createPeer: ({ initiator }) => this.#createPeer({ initiator }),
       canConnect: this.canConnect,
+      demand: this.#demand,
+      makeRoom: this.#makeRoom,
       namespace: this.#namespace,
       trackers: this.#trackers,
     });
     this.#tracker.on('peer', (peer, topic) => this.#adopt(peer, 'internet', topic));
     this.#tracker.on('status', () => this.emit('status'));
-    this.#tracker.join(GLOBAL_TOPIC);
+    if (this.#joinGlobal) this.#tracker.join(GLOBAL_TOPIC);
+    for (const author of this.#rooms) this.#tracker.join(authorTopic(author));
     this.emit('status');
   }
 

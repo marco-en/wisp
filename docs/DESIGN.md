@@ -115,8 +115,9 @@ which mechanism produced a connection.
 - **Non-trickle ICE**: wait for ICE gathering to finish so each side sends a single offer/answer.
 - **STUN**: public servers (Google, Cloudflare). **No TURN by default**: peers behind symmetric NAT (~10–20%) may fail to connect directly, but still receive data via multi-hop gossip. TURN can be configured.
 - **Tracker protocol notes**: one WebSocket per tracker carries announces for many info-hashes. Info-hash = first 20 hex chars of `SHA-1(namespace + "/" + topic)`. Peer id = 20 random characters, shared across trackers and topics so one remote peer is never connected twice.
-- **No glare**: for any pair of peers, the one with the smaller tracker peer id initiates. A peer answers only offers from smaller ids and accepts only answers from larger ids; offers that reach a smaller peer go unanswered and expire with the connect timeout. So two peers never dial each other at once.
-- **Announce cadence**: every 30 s while we have no connection; afterwards the tracker's `interval`, clamped to 30–120 s. 3 offers per announce while under the connection limit, none at the limit.
+- **Either side may dial**: a peer answers any offer unless it is already connected (or connecting) to that tracker peer id. If two peers dial each other at once (glare), each ends up holding one answered and one accepted connection to the other; both keep the one initiated by the smaller tracker peer id and close the other. (An earlier rule, "only the smaller id initiates", deadlocked per-author rooms: a newcomer with a large id was never dialed by members that already had enough peers.)
+- **Offers only where someone is**: the tracker's announce reply carries the room size (`complete + incomplete`, which counts us). The first announce in a room goes out without offers; offers follow, right away, only if the reply shows somebody else there. Empty rooms never spend an `RTCPeerConnection`. At most 30 unanswered offers exist at once.
+- **Announce cadence**: every 30 s while a room wants peers; afterwards the tracker's `interval`, clamped to 30–120 s. The global room makes 3 offers per announce until we have 8 connections.
 
 ## 6. Per-author rooms
 
@@ -135,15 +136,20 @@ log, i.e. exactly the peers worth connecting to for her data. This answers
 
 ### Rules
 
+Implemented as described here (milestone 5, brought forward), with the
+parameters marked *as built* where they differ from or refine the original plan.
+
 1. **Membership means "I replicate this author."** A peer joins `author:X` only if X is in its replication set (§7.1). It always joins its own room, so followers can find it directly.
-2. **Room budget.** At most **N = 24 rooms** at once (configurable). Priority:
+2. **Room budget.** At most **N = 24 rooms** at once (configurable). Priority *(as built)*:
    1. own room;
-   2. followed authors, ordered by recent activity and recent interaction (likes, DMs, profile views);
-   3. **on-demand rooms**: opening a profile you don't replicate joins that author's room temporarily (for 10 minutes after you leave the profile).
+   2. the profile on screen, so opening someone's profile always looks for them;
+   3. followed authors, most recently active first (activity = their newest message we hold, or when we followed them, whichever is later; interaction signals such as likes and DMs come later);
+   4. **on-demand rooms**: profiles viewed in the last 10 minutes.
 
    Authors past the budget still replicate through gossip from peers met elsewhere.
-3. **Connection budget.** Connections belong to peers, not rooms. Limit: **≤ 30 live connections** in total, with a target of **1–3 per room**.
-   - A room under target announces **with** offers (2 per announce).
+3. **Connection budget.** Connections belong to peers, not rooms. Limit: **≤ 30 live connections** in total, with a target of **2 per author room** and **8 for the global room** *(as built)*.
+   - A connection *serves* `author:X` if the remote is X or holds X's log (from its `hello`/`want` clock, or because it sent us X's messages). For our own room, peers that *want* our log count too: they are our followers.
+   - A room under target announces **with** offers (2 per announce), and only when the tracker reports somebody else in the room (§5).
    - A room at target announces **without** offers (`numwant: 0`): it stays discoverable to others but spends no new `RTCPeerConnection`s.
    - Offer generation (ICE gathering) is the expensive part, so it only happens for under-served rooms.
 4. **One connection, many rooms.** A peer met in Alice's room joins normal gossip for everything both sides replicate. Duplicates are removed by tracker peer id across rooms and trackers, and by identity after `hello`.
@@ -154,7 +160,8 @@ log, i.e. exactly the peers worth connecting to for her data. This answers
 
 - Connections record the topic that produced them. When a peer comes from `author:X`, `X` is synced first in the initial exchange.
 - Being in a room doesn't promise fresh data; the clock exchange in `hello` settles who sends what.
-- **Usefulness eviction**: when over the connection budget, close the peer that has contributed least (no new messages, no shared authors), never the last connection serving a room.
+- **Usefulness eviction**: when an author room has nobody serving it, others are in the room, and we are at the connection limit, close the peer that has contributed least (fewest new messages, then longest since the last one), never the last connection serving a joined room, and never a connection made by invite code or between tabs.
+- **Wanted logs**: followed and viewed authors go into `hello.have` with seq 0, and are sent as a `want` to peers already connected when you follow someone. This is what tells the author (and holders) that you replicate them.
 
 ### Failure modes
 
@@ -173,8 +180,8 @@ new information. Salting doesn't help, because anyone can compute the hash from 
 ID.
 
 Mitigations:
-- A **"private follow"** option that replicates via gossip only, never joining the room.
-- A global setting to disable per-author rooms entirely.
+- A **"private follow"** option that replicates via gossip only, never joining the room *(not built yet)*.
+- A global setting to disable per-author rooms entirely *(built: Network → Author rooms)*.
 - Later: TURN-only mode to hide IPs from peers.
 
 ## 7. Replication (gossip)
@@ -256,7 +263,7 @@ Data replication stays on gossip.
 | Stage | Discovery | Replication |
 |-------|-----------|-------------|
 | v1    | Global tracker swarm, manual invites, BroadcastChannel | Gossip, open set |
-| v1.5  | **Per-author rooms** (§6) | Gossip, social-distance set |
+| v1.5  | **Per-author rooms** (§6), done | Gossip, social-distance set (open set for now) |
 | v2    | Optional Kademlia overlay for provider records and SDP relay | Gossip; EBT |
 
 Milestones:
@@ -264,7 +271,7 @@ Milestones:
 2. Network: WebRTC wrapper, gossip, BroadcastChannel and manual signaling.
 3. UI: profile, posts, follow, like, people; global tracker swarm.
 4. DMs, block list, backup/restore.
-5. Per-author rooms, social-distance replication, connection and room budgets.
+5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
 7. Later: attachments (hash-addressed chunks), groups, multi-device, PWA/offline.
 

@@ -31,6 +31,9 @@ and open `http://localhost:8080/?trackers=ws://127.0.0.1:8000`.
 
 Milestones 1–3 are done: signed logs, storage, WebRTC, gossip, discovery (trackers,
 tabs, invite codes) and the UI (profile, posts, follow, like, people, network).
+Per-author rooms (from milestone 5) are done too: following someone, or opening their
+profile, joins a tracker room where everyone who has their posts meets, so an ID alone
+is enough to find them.
 Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 
 | Module | Purpose |
@@ -51,7 +54,8 @@ Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 | [src/net/tracker-signaling.js](src/net/tracker-signaling.js) | Discovery through WebTorrent trackers |
 | [src/net/local-signaling.js](src/net/local-signaling.js) | Discovery between tabs of one browser (BroadcastChannel) |
 | [src/net/manual-signaling.js](src/net/manual-signaling.js) | Invite codes: compressed session descriptions to copy/paste |
-| [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; invite flow |
+| [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; global and per-author rooms, eviction; invite flow |
+| [src/net/rooms.js](src/net/rooms.js) | Which author rooms to be in: own, viewed, followed, recently viewed; budget and grace period |
 
 ## Requirements
 

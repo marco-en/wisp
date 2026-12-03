@@ -207,3 +207,68 @@ test('FakeConn sanity: delivery is asynchronous and close propagates', async () 
   x.close();
   assert.equal(y.closed, true);
 });
+
+// ------------------------------------------------------------ per-author rooms support
+
+test('wanted authors are announced in hello with seq 0', async () => {
+  const node = await createNode();
+  const wanted = (await createIdentity()).id;
+  node.swarm.setWanted([wanted, node.identity.id, 'not an id']);
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+  const hello = theirs.sent.find((f) => f.t === 'hello');
+  assert.deepEqual(hello.have, { [wanted]: 0 }, 'only the valid, foreign id, at seq 0');
+  mine.close();
+});
+
+test('newly wanted authors are requested from connected peers', async () => {
+  const [author, relay, node] = await Promise.all([createNode(), createNode(), createNode()]);
+  await postMany(author, 3);
+  link(author, relay);
+  await until(() => relay.store.latest(author.identity.id)?.seq === 3, { message: 'relay has the log' });
+  author.swarm.close();
+
+  const p = await probe(node);
+  await until(() => node.swarm.peers()[0]?.remote, { message: 'probe identified' });
+  node.swarm.setWanted([author.identity.id]);
+  await until(() => p.received('want').length === 1, { message: 'want frame' });
+  assert.deepEqual(p.received('want')[0].have, { [author.identity.id]: 0 });
+  node.swarm.setWanted([author.identity.id]);
+  await sleep(20);
+  assert.equal(p.received('want').length, 1, 'no repeat for an author already wanted');
+});
+
+test('holders() counts peers that hold an author, and followers for our own log', async () => {
+  const [me, author] = await Promise.all([createNode(), createNode()]);
+  await postMany(author, 2);
+  const holder = await probe(me, { have: { [author.identity.id]: 2 } });
+  const wanter = await probe(me, { have: { [author.identity.id]: 0, [me.identity.id]: 0 } });
+  await until(() => me.swarm.peers().every((p) => p.remote), { message: 'identified' });
+  assert.equal(me.swarm.holders(author.identity.id), 1, 'only the one that holds it');
+  assert.equal(me.swarm.holders(me.identity.id), 1, 'the one that wants our log');
+  assert.equal(me.swarm.holders(holder.id), 1, 'a peer serves its own log');
+  wanter.conn.close();
+  holder.conn.close();
+  await until(() => me.swarm.size === 0, { message: 'closed' });
+  assert.equal(me.swarm.holders(author.identity.id), 0);
+});
+
+test('evictOne closes the least useful connection, never the last holder of a protected author', async () => {
+  const [me, author] = await Promise.all([createNode(), createNode()]);
+  const useful = await probe(me);
+  const idle = await probe(me);
+  const onlyHolder = await probe(me, { have: { [author.identity.id]: 2 } });
+  await until(() => me.swarm.peers().every((p) => p.remote), { message: 'identified' });
+  const other = await createNode();
+  await postMany(other, 1);
+  useful.send({ t: 'msgs', msgs: other.store.entries(other.identity.id).map((e) => e.msg) });
+  await until(() => me.store.latest(other.identity.id), { message: 'useful peer delivered' });
+
+  assert.equal(me.swarm.evictOne({ protectedAuthors: [author.identity.id] }), true);
+  assert.equal(idle.conn.closed, true, 'the idle peer went first');
+  assert.equal(onlyHolder.conn.closed, false);
+
+  assert.equal(me.swarm.evictOne({ protectedAuthors: [author.identity.id] }), true);
+  assert.equal(useful.conn.closed, true, 'then the useful one, because the other is protected');
+  assert.equal(me.swarm.evictOne({ protectedAuthors: [author.identity.id] }), false, 'the last holder stays');
+});

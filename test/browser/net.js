@@ -164,6 +164,35 @@ test('Network: two nodes find each other through a tracker and sync', async () =
   }
 });
 
+test("Network: an author's room connects their followers to them, without the global room", async () => {
+  if (!trackerUrl) throw new Error('no ?tracker= given (run with npm run test:browser)');
+  const namespace = `test-${randomId(8)}`;
+  const options = { trackers: [trackerUrl], joinGlobal: false, trackerOptions: { minAnnounceInterval: 500 } };
+  const [alice, bob, stranger] = await Promise.all([1, 2, 3].map(() => createNode(namespace, options)));
+  try {
+    const post = await alice.store.publish(alice.identity, 'post', { text: 'found through my room' });
+    alice.network.joinRoom(alice.identity.id); // everyone is in their own room
+    bob.network.joinRoom(alice.identity.id); // bob follows alice (as Rooms would do)…
+    bob.swarm.setWanted([alice.identity.id]); // …and says so in his hello
+    stranger.network.joinRoom(stranger.identity.id); // in no room bob or alice cares about
+    for (const node of [alice, bob, stranger]) node.network.enableInternet();
+
+    await until(() => bob.store.get(post.id), { message: "alice's post at bob", timeout: 15_000 });
+    const [peer] = bob.swarm.peers();
+    assertEqual(peer.remote, alice.identity.id, 'connected to alice');
+    assertEqual(peer.topic, `author:${alice.identity.id}`, 'through her room');
+    assertEqual(bob.network.rooms(), [{ author: alice.identity.id, holders: 1, others: 1 }], "bob's view of the room");
+    assertEqual(alice.network.rooms()[0].holders, 1, 'bob counts as a follower in her own room');
+    assertEqual(stranger.swarm.size, 0, 'the stranger met nobody');
+
+    bob.network.leaveRoom(alice.identity.id);
+    assertEqual(bob.network.rooms(), [], 'left');
+    assertEqual(bob.swarm.size, 1, 'the connection stays');
+  } finally {
+    shutdown(alice, bob, stranger);
+  }
+});
+
 test('Network: an unreachable tracker reports a closed state and retries', async () => {
   const namespace = `test-${randomId(8)}`;
   const node = await createNode(namespace, { trackers: ['ws://127.0.0.1:9'] });

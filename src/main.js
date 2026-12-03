@@ -11,11 +11,12 @@ import { loadOrCreateIdentity } from './core/identity.js';
 import { Store } from './core/store.js';
 import { Swarm } from './net/swarm.js';
 import { Network } from './net/network.js';
+import { Rooms } from './net/rooms.js';
 import { DEFAULT_TRACKERS } from './net/tracker-signaling.js';
 import { App } from './ui/app.js';
 
 const NAMESPACE = 'p2p-social/v1';
-const DEFAULT_SETTINGS = { internet: true, local: true };
+const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true };
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 const root = document.getElementById('app');
@@ -88,11 +89,15 @@ async function main() {
 
   const swarm = new Swarm(store, identity);
   const network = new Network({ swarm, namespace: NAMESPACE, trackers: trackersFrom(params.get('trackers')) });
+  const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
   if (settings.internet) network.enableInternet();
   if (settings.local) network.enableLocal();
-  window.addEventListener('pagehide', () => network.stop());
+  window.addEventListener('pagehide', () => {
+    rooms.stop();
+    network.stop();
+  });
 
-  new App({ root, store, swarm, network, identity, settings, saveSettings, profileName }).start();
+  new App({ root, store, swarm, network, rooms, identity, settings, saveSettings, profileName }).start();
 }
 
 main().catch((err) => {
