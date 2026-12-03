@@ -130,6 +130,25 @@ post: {
 - A maximal post (4 images with zoom versions, 1000-char thumbnails, 420-char alt text, 4000 chars of text) fits in 16 KB.
 - Feed layout: 1 image keeps its shape, clamped between 3:4 and 2:1; 2–4 share a 16:9 box (side by side; one tall plus two stacked; 2 × 2), centre-cropped. A full-screen viewer (yet-another-react-lightbox) shows them uncropped, with pinch, wheel and keyboard zoom; zooming in fetches the zoom version.
 
+### 4.2 Posting images (composer)
+
+Images come from the attach button, a paste or a drop. Each is prepared on the
+device, in a Web Worker (on the page where workers can't draw), before it can be
+posted; the original file never leaves the device.
+
+- **Refused** with a reason: non-images, files over 40 MB, images over 50 megapixels, formats the browser can't decode.
+- **Decode** with the EXIF orientation applied, then **re-encode** through a canvas: this drops all metadata (GPS position, camera serial, capture time).
+- **Display version**: long side 1280 px; aim 200 KB, never over 350 KB. Tries quality 0.82, 0.72, 0.62, then 80 % of the size at 0.72 and 0.62; keeps the first under the aim, else the smallest under the cap, else refuses the image.
+- **Zoom version**: only when the source's long side exceeds 1600 px; long side 2560 px, aim 700 KB, never over 1 MB, same steps. Dropped if it ends up no larger than the display version.
+- **Very tall or wide** images (over 3:1) cap the short side instead (960 / 1920 px), so comics and long screenshots stay readable.
+- **Format**: WebP; JPEG on a white background where the browser can't encode WebP. A PNG (screenshots, drawings) is first tried as lossless WebP and kept when it fits the 200 KB aim.
+- **Placeholder**: 32 px on the long side (16 px if needed), at most 1000 base64url chars.
+- **Animated GIFs** are posted as their first frame; the composer says so.
+- Up to 4 images, reorderable; the same image twice is refused. Each can get a description (alt text, ≤ 420 chars). A Sensitive toggle appears once an image is attached.
+- The composer shows how much your own images take ("Your images: 12.4 MB · this post adds 0.6 MB"), so posting stays a choice. Own images are never evicted from the cache (§9).
+- Before publishing: if the signed post would exceed 16 KB (long text plus long descriptions), it is refused with a message; otherwise the blobs are stored first, then the post is published, so peers that see it can fetch the images at once.
+- Text, the Sensitive choice and the prepared images survive moving between sections, not a reload.
+
 ## 5. Discovery and signaling
 
 All signaling sources sit behind one **Discovery** interface:
@@ -324,7 +343,7 @@ Milestones:
 4. DMs, block list, backup/restore.
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
-7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2 adds the composer (client-side resizing, alt text, sensitive toggle) and own images in the backup; encrypted DM images come with the DM screen.
+7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images go in the backup when backup/restore (4) is built; encrypted DM images come with the DM screen.
 8. Later: groups, multi-device, PWA/offline.
 
 ## 13. Open decisions

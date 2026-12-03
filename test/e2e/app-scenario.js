@@ -236,6 +236,116 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await bob.go('#/home');
     });
 
+    // In-page File objects drawn on a canvas, handed to the composer the way
+    // the file picker and the clipboard do.
+    const makeFiles = (specs) => `(async () => {
+      const files = [];
+      for (const [w, h, hue] of ${JSON.stringify(specs)}) {
+        const c = new OffscreenCanvas(w, h);
+        const x = c.getContext('2d');
+        x.fillStyle = 'hsl(' + hue + ' 70% 50%)';
+        x.fillRect(0, 0, w, h);
+        x.fillStyle = '#fff';
+        x.font = 'bold ' + Math.round(h / 5) + 'px sans-serif';
+        x.fillText('Alice ' + hue, w / 10, h / 2);
+        const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+        files.push(new File([blob], 'photo-' + hue + '.jpg', { type: 'image/jpeg' }));
+      }
+      const dt = new DataTransfer();
+      for (const f of files) dt.items.add(f);
+      return dt;
+    })()`;
+    const pick = (u, specs) =>
+      u.page.evaluate(`(async () => {
+        const dt = await ${makeFiles(specs)};
+        const input = document.querySelector('.composer .image-input');
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+    const paste = (u, specs) =>
+      u.page.evaluate(`(async () => {
+        const dt = await ${makeFiles(specs)};
+        document.querySelector('.composer textarea').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        return true;
+      })()`);
+    const draftsReady = (u, n) =>
+      u.page.waitFor(`document.querySelectorAll('.composer .draft-image[data-status="ready"]').length === ${n}`, { message: `${n} images prepared`, timeout: 30_000 });
+    const draftSrcs = (u) => u.page.evaluate(`[...document.querySelectorAll('.composer .draft-image img')].map((i) => i.src)`);
+    const postLoaded = (u, text, n) =>
+      u.postExpr(text, `?.querySelectorAll('.post-image img[src^="blob:"]')`) +
+      ` && [...${u.postExpr(text, `.querySelectorAll('.post-image img[src^="blob:"]')`)}].filter((i) => i.complete && i.naturalWidth > 0).length === ${n}`;
+
+    await step('alice attaches photos (picker and paste), describes one, reorders, and posts', async () => {
+      await alice.page.bringToFront();
+      await alice.go('#/home');
+      await alice.page.waitFor(`document.querySelector('.composer .image-input')`, { message: 'composer' });
+      await pick(alice, [
+        [3000, 2000, 30],
+        [1200, 1600, 160],
+      ]);
+      await paste(alice, [[800, 800, 280]]);
+      await draftsReady(alice, 3);
+      await alice.page.waitFor(`/this post adds \\d/.test(document.querySelector('.composer .image-total')?.textContent)`, { message: 'running total' });
+
+      await alice.click('.composer .draft-image .alt-button');
+      await alice.page.waitFor(`document.querySelector('.alt-dialog textarea[name=alt]')`, { message: 'alt dialog' });
+      await alice.fill('.alt-dialog textarea[name=alt]', 'An orange card that says Alice');
+      await alice.click('.alt-dialog button[type=submit]');
+      await alice.page.waitFor(`document.querySelector('.composer .draft-image .alt-button')?.textContent === 'ALT ✓'`, { message: 'alt saved' });
+
+      const before = await draftSrcs(alice);
+      await alice.click('.composer .draft-image button[aria-label="Move image 3 earlier"]');
+      const after = await draftSrcs(alice);
+      if (after[1] !== before[2] || after[2] !== before[1]) throw new Error('reorder did not swap images 2 and 3');
+      await shot(alice.page, '12-composer');
+
+      await alice.fill('.composer textarea', 'Photos from Alice');
+      await alice.click('.composer button[type=submit]');
+      await alice.page.waitFor(alice.postExpr('Photos from Alice', `?.querySelector('.post-images[data-count="3"]')`), { message: "alice's photo post" });
+      await alice.page.waitFor(`!document.querySelector('.composer .draft-images')`, { message: 'draft cleared' });
+      await alice.page.waitFor(postLoaded(alice, 'Photos from Alice', 3), { message: 'own images shown' });
+    });
+
+    await step("bob, who follows alice, sees her photos with the description and order she chose", async () => {
+      await bob.page.bringToFront();
+      await bob.go('#/home');
+      await bob.page.waitFor(postLoaded(bob, 'Photos from Alice', 3), { message: "alice's photos at bob", timeout: 20_000 });
+      const tiles = await bob.page.evaluate(
+        `[...${bob.postExpr('Photos from Alice', `.querySelectorAll('.post-image img[src^="blob:"]')`)}].map((i) => [i.alt, i.naturalWidth, i.naturalHeight])`,
+      );
+      if (tiles[0][0] !== 'An orange card that says Alice' || tiles[0][1] !== 1280) throw new Error(`first image: ${JSON.stringify(tiles[0])}`);
+      if (tiles[1][1] !== 800 || tiles[2][2] !== 1280) throw new Error(`order or sizes: ${JSON.stringify(tiles)}`);
+    });
+
+    await step('a post marked sensitive in the composer arrives covered', async () => {
+      await alice.page.bringToFront();
+      await alice.go('#/home');
+      await pick(alice, [[1000, 700, 340]]);
+      await draftsReady(alice, 1);
+      await alice.click('.composer .sensitive-toggle');
+      await alice.page.waitFor(`document.querySelector('.composer .sensitive-toggle').getAttribute('aria-pressed') === 'true'`, { message: 'toggle on' });
+      await alice.fill('.composer textarea', 'Careful');
+      await alice.click('.composer button[type=submit]');
+      await bob.page.bringToFront();
+      await bob.page.waitFor(bob.postExpr('Careful', `?.querySelector('.sensitive-cover')`), { message: 'covered at bob', timeout: 20_000 });
+    });
+
+    await step('more than 4 images are refused, and removed ones leave the draft', async () => {
+      await alice.page.bringToFront();
+      await pick(alice, [
+        [300, 300, 10],
+        [300, 300, 50],
+        [300, 300, 90],
+        [300, 300, 130],
+        [300, 300, 170],
+      ]);
+      await alice.page.waitFor(`document.querySelector('.toast')?.textContent.includes('Up to 4 images')`, { message: 'refusal notice' });
+      await draftsReady(alice, 4);
+      for (let i = 0; i < 4; i++) await alice.click('.composer .draft-image .remove');
+      await alice.page.waitFor(`!document.querySelector('.composer .draft-images')`, { message: 'draft empty' });
+    });
+
     await step('a second tab with the same profile is refused', async () => {
       const dup = await chrome.openPage(appUrl('alice'));
       await dup.waitFor(`document.querySelector('.fatal h1')?.textContent === 'Already open in another tab'`);

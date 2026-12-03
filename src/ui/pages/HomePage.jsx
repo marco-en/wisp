@@ -3,7 +3,8 @@
 import Stack from '@mui/material/Stack';
 import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
-import { Composer, PostList } from '../components/posts.jsx';
+import { PostList } from '../components/posts.jsx';
+import { Composer } from '../components/Composer.jsx';
 import { ProfileForm } from '../components/ProfileForm.jsx';
 
 export function HomePage() {

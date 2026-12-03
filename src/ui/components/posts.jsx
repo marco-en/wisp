@@ -1,4 +1,4 @@
-// Posts: the card for one post, paged lists, and the composer.
+// Posts: the card for one post and paged lists. The composer is in Composer.jsx.
 
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router';
@@ -8,17 +8,14 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Link from '@mui/material/Link';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
 import { sortTime } from '../../core/views.js';
-import { LIMITS } from '../../core/feed.js';
 import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useNow } from '../state/useEmitter.js';
-import { usePersistentState } from '../state/usePersistentState.js';
 import { splitLinks, timeAgo } from '../lib/format.js';
 import { EmptyState } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
@@ -26,7 +23,6 @@ import { PostImages } from './PostImages.jsx';
 import { AuthorLink, FollowIfNot, ShortId } from './people.jsx';
 
 const PAGE_SIZE = 50;
-const COUNTER_FROM = 500; // show characters left once fewer than this remain
 
 export function PostCard({ entry }) {
   const me = useMe();
@@ -112,60 +108,5 @@ export function PostList({ entries, emptyText }) {
         </Box>
       )}
     </>
-  );
-}
-
-/** New post form. The draft is kept while you visit other sections. */
-export function Composer() {
-  const publish = usePublish();
-  const [text, setText] = usePersistentState('draft:post', '');
-  const [busy, setBusy] = useState(false);
-  const left = LIMITS.postLength - text.length;
-
-  const submit = async (event) => {
-    event.preventDefault();
-    const trimmed = text.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
-    if (await publish('post', { text: trimmed })) setText('');
-    setBusy(false);
-  };
-
-  return (
-    <Card component="form" className="card composer" onSubmit={submit}>
-      <CardContent>
-        <TextField
-          name="text"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              event.currentTarget.closest('form').requestSubmit();
-            }
-          }}
-          placeholder="What's on your mind?"
-          multiline
-          minRows={3}
-          fullWidth
-          variant="standard"
-          slotProps={{
-            htmlInput: { maxLength: LIMITS.postLength, 'aria-label': 'New post' },
-            input: { disableUnderline: true, sx: { fontSize: '1.05rem' } },
-          }}
-        />
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', borderTop: 1, borderColor: 'divider', pt: 1, mt: 1 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ mr: 'auto', display: { xs: 'none', sm: 'block' } }}>
-            Ctrl/⌘ + Enter to post
-          </Typography>
-          <Typography variant="body2" color="warning.main" className="counter" sx={{ ml: 'auto' }}>
-            {left < COUNTER_FROM ? left : ''}
-          </Typography>
-          <Button type="submit" variant="contained" disabled={busy || !text.trim()}>
-            Post
-          </Button>
-        </Stack>
-      </CardContent>
-    </Card>
   );
 }
