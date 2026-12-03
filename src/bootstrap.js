@@ -1,10 +1,11 @@
-// App bootstrap: checks, profile lock, storage, identity, networking, UI.
+// Startup without any UI: checks, profile lock, storage, identity, networking.
+// Returns the services the interface works with, or throws a BootError that
+// the UI shows as a full-page message.
 //
 // URL parameters:
 //   ?profile=<name>    separate identity and database (e.g. one per tab for testing)
 //   ?trackers=<urls>   comma-separated ws(s):// tracker URLs instead of the defaults
 
-import { h } from './ui/dom.js';
 import { isSupported } from './core/crypto.js';
 import { IdbBackend } from './core/idb-backend.js';
 import { loadOrCreateIdentity } from './core/identity.js';
@@ -13,16 +14,18 @@ import { Swarm } from './net/swarm.js';
 import { Network } from './net/network.js';
 import { Rooms } from './net/rooms.js';
 import { DEFAULT_TRACKERS } from './net/tracker-signaling.js';
-import { App } from './ui/app.js';
 
 const NAMESPACE = 'p2p-social/v1';
 const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true };
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
-const root = document.getElementById('app');
-
-function fail(title, ...paragraphs) {
-  root.replaceChildren(h('section', { class: 'card fatal' }, h('h1', null, title), paragraphs.map((p) => h('p', null, p))));
+/** A startup failure with a message meant for the person using the app. */
+export class BootError extends Error {
+  constructor(title, ...paragraphs) {
+    super(title);
+    this.title = title;
+    this.paragraphs = paragraphs;
+  }
 }
 
 function trackersFrom(param) {
@@ -51,24 +54,26 @@ function lockProfile(name) {
   });
 }
 
-async function main() {
-  const params = new URLSearchParams(location.search);
+/**
+ * @returns {Promise<{ store, swarm, network, rooms, identity, settings, saveSettings, profileName }>}
+ */
+export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
 
   if (!PROFILE_RE.test(profileName)) {
-    return fail('Invalid profile name', 'Use 1–32 letters, digits, "-" or "_", e.g. ?profile=alice.');
+    throw new BootError('Invalid profile name', 'Use 1–32 letters, digits, "-" or "_", e.g. ?profile=alice.');
   }
   if (!window.isSecureContext) {
-    return fail('A secure connection is required', 'Open this app over HTTPS, or on http://localhost while developing.');
+    throw new BootError('A secure connection is required', 'Open this app over HTTPS, or on http://localhost while developing.');
   }
   if (!(await isSupported())) {
-    return fail(
+    throw new BootError(
       'This browser is not supported',
       'p2p·social needs Ed25519 and X25519 in the Web Crypto API. Use a current version of Chrome, Edge, Firefox or Safari.',
     );
   }
   if (!(await lockProfile(profileName))) {
-    return fail(
+    throw new BootError(
       'Already open in another tab',
       `The profile "${profileName}" is open in another tab of this browser. Use that tab, or open a different profile by adding ?profile=<name> to the address.`,
     );
@@ -97,10 +102,5 @@ async function main() {
     network.stop();
   });
 
-  new App({ root, store, swarm, network, rooms, identity, settings, saveSettings, profileName }).start();
+  return { store, swarm, network, rooms, identity, settings, saveSettings, profileName };
 }
-
-main().catch((err) => {
-  console.error(err);
-  fail('Something went wrong while starting', String(err?.message ?? err));
-});

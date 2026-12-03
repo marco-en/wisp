@@ -7,17 +7,15 @@
 
 import { startServer } from './serve.js';
 import { launchChrome, sleep } from './lib/chrome.js';
+import { buildApp } from './lib/build.js';
 import { randomId } from '../src/core/encoding.js';
 
 const TIMEOUT_MS = 120_000;
 
 async function onboard(page, name) {
   await page.waitFor(`document.querySelector('.welcome input[name=name]')`, { message: `${name}: welcome form` });
-  await page.evaluate(`(() => {
-    const input = document.querySelector('.welcome input[name=name]');
-    input.value = ${JSON.stringify(name)};
-    document.querySelector('.welcome button[type=submit]').click();
-  })()`);
+  await page.fill('.welcome input[name=name]', name);
+  await page.evaluate(`document.querySelector('.welcome button[type=submit]').click()`);
   await page.waitFor(`document.querySelector('.composer textarea')`, { message: `${name}: composer` });
 }
 
@@ -30,8 +28,9 @@ const trackerStatus = (page) =>
   })()`);
 
 async function main() {
+  const appPath = await buildApp();
   const server = await startServer({ port: 0 });
-  const base = `http://127.0.0.1:${server.address().port}`;
+  const base = `http://127.0.0.1:${server.address().port}${appPath}`;
   const browsers = [await launchChrome(), await launchChrome()];
   try {
     // A fresh profile name per run keeps tracker swarms from older runs irrelevant.
@@ -44,12 +43,8 @@ async function main() {
     await onboard(bob, 'Live Bob');
 
     const text = `live check ${run}`;
-    await alice.evaluate(`(() => {
-      const t = document.querySelector('.composer textarea');
-      t.value = ${JSON.stringify(text)};
-      t.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('.composer button[type=submit]').click();
-    })()`);
+    await alice.fill('.composer textarea', text);
+    await alice.evaluate(`document.querySelector('.composer button[type=submit]').click()`);
     await bob.evaluate(`location.hash = '#/everyone'`);
 
     const started = Date.now();

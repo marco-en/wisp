@@ -3,31 +3,54 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!--
-      Scripts and styles only from this origin; no inline code; network access
-      limited to WebSocket trackers (plus local ones for development and tests).
-      WebRTC connections are not governed by CSP.
-    -->
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'"
-    />
+    <!-- The Content-Security-Policy is added by the build (vite.config.js). -->
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
     <title>p2p·social</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="css/style.css" />
-    <script type="module" src="src/main.js"></script>
+    <!--
+      Inline so the placeholder works even when nothing else can load (file://).
+      The app replaces #app once it runs.
+    -->
+    <style>
+      body {
+        margin: 0;
+        font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+      .loading,
+      .loading-hint {
+        max-width: 32rem;
+        margin: 0 auto;
+        padding: 3rem 1rem 0;
+        text-align: center;
+        color: GrayText;
+      }
+      .loading-hint {
+        padding-top: 0;
+        animation: reveal-hint 0.3s ease-out 4s both;
+      }
+      @keyframes reveal-hint {
+        from {
+          visibility: hidden;
+          opacity: 0;
+        }
+        to {
+          visibility: visible;
+          opacity: 1;
+        }
+      }
+    </style>
+    <script type="module" src="/src/main.jsx"></script>
   </head>
   <body>
     <div id="app">
       <p class="loading">Starting…</p>
-      <!-- Revealed by CSS after a delay; the app replaces #app once it runs. A
-           module script cannot load from file://, so this must not need JS. -->
+      <!-- Revealed by CSS after a delay. A module script cannot load from
+           file://, so this must not need JS. -->
       <p class="loading-hint">
         If this page stays on “Starting…”, it was probably opened directly from disk
-        (file://), where browsers won’t run it. Serve the folder over HTTP instead,
-        for example with <code>npm start</code>, then open http://localhost:8080.
+        (file://), where browsers won’t run it. Serve it over HTTP instead, for
+        example with <code>npm start</code>, then open http://localhost:8080.
       </p>
     </div>
     <noscript><p class="loading">p2p·social runs entirely in your browser and needs JavaScript.</p></noscript>

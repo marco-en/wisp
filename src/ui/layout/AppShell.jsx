@@ -1,0 +1,185 @@
+// Page frame: top bar, navigation, and the current section (<Outlet />).
+
+import { useEffect } from 'react';
+import { Link as RouterLink, Outlet, useLocation } from 'react-router';
+import AppBar from '@mui/material/AppBar';
+import BottomNavigation from '@mui/material/BottomNavigation';
+import BottomNavigationAction from '@mui/material/BottomNavigationAction';
+import Box from '@mui/material/Box';
+import Chip from '@mui/material/Chip';
+import List from '@mui/material/List';
+import ListItemButton from '@mui/material/ListItemButton';
+import ListItemIcon from '@mui/material/ListItemIcon';
+import ListItemText from '@mui/material/ListItemText';
+import Paper from '@mui/material/Paper';
+import Stack from '@mui/material/Stack';
+import Toolbar from '@mui/material/Toolbar';
+import Typography from '@mui/material/Typography';
+import { useMe } from '../state/services.jsx';
+import { useViews } from '../state/views.jsx';
+import { useNetworkState } from '../state/network.js';
+import { plural } from '../lib/format.js';
+import { StatusDot } from '../components/common.jsx';
+import { UserAvatar } from '../components/UserAvatar.jsx';
+import { ColorModeToggle } from './ColorModeToggle.jsx';
+import { NAV_ITEMS, activeSection } from './navigation.jsx';
+
+const NAV_WIDTH = 176;
+const CONTENT_WIDTH = 640;
+
+export function AppShell() {
+  const me = useMe();
+  const { pathname } = useLocation();
+  const active = activeSection(pathname, me);
+
+  useEffect(() => {
+    window.scrollTo(0, 0); // returns a Promise in recent browsers: keep it out of the effect's return value
+  }, [pathname]);
+
+  return (
+    <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+      <TopBar />
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: `${NAV_WIDTH}px minmax(0, ${CONTENT_WIDTH}px)` },
+          justifyContent: 'center',
+          gap: 3,
+          p: { xs: 1.5, md: 2.5 },
+          pb: { xs: 10, md: 2.5 }, // room for the bottom navigation
+        }}
+      >
+        <SideNav active={active} />
+        <Box component="main" className="content" sx={{ minWidth: 0 }}>
+          <Outlet />
+        </Box>
+      </Box>
+      <BottomNav active={active} />
+    </Box>
+  );
+}
+
+function TopBar() {
+  const me = useMe();
+  const views = useViews();
+  const { identifiedPeers, internetEnabled, localEnabled } = useNetworkState();
+  const name = views.nameOf(me);
+  const dot = identifiedPeers ? 'open' : internetEnabled || localEnabled ? 'connecting' : 'off';
+
+  return (
+    <AppBar
+      position="sticky"
+      color="inherit"
+      elevation={0}
+      className="topbar"
+      sx={{ borderBottom: 1, borderColor: 'divider', backdropFilter: 'blur(8px)' }}
+    >
+      <Toolbar variant="dense" sx={{ gap: 1.5, minHeight: 56 }}>
+        <Typography
+          component={RouterLink}
+          to="/home"
+          className="brand"
+          sx={{ fontWeight: 750, fontSize: '1.15rem', letterSpacing: '-0.02em', color: 'inherit', textDecoration: 'none', mr: 'auto' }}
+        >
+          p2p
+          <Box component="span" sx={{ color: 'primary.main', px: '0.05em' }}>
+            ·
+          </Box>
+          social
+        </Typography>
+        <Chip
+          component={RouterLink}
+          to="/network"
+          clickable
+          variant="outlined"
+          className="net-pill"
+          title="Network"
+          icon={<StatusDot state={dot} />}
+          label={plural(identifiedPeers, 'peer')}
+          sx={{ color: 'text.secondary', '& .MuiChip-icon': { ml: 1.25 } }}
+        />
+        <ColorModeToggle />
+        <Stack
+          component={RouterLink}
+          to="/me"
+          title="Your profile"
+          direction="row"
+          spacing={1}
+          className="me-link"
+          sx={{ alignItems: 'center', color: 'inherit', textDecoration: 'none', fontWeight: 600, maxWidth: 192 }}
+        >
+          <UserAvatar id={me} name={name} size="small" />
+          <Box
+            component="span"
+            className="me-name"
+            sx={{ display: { xs: 'none', sm: 'block' }, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
+            {name ?? 'You'}
+          </Box>
+        </Stack>
+      </Toolbar>
+    </AppBar>
+  );
+}
+
+function SideNav({ active }) {
+  return (
+    <Box
+      component="nav"
+      aria-label="Sections"
+      className="tabs"
+      sx={{ display: { xs: 'none', md: 'block' }, position: 'sticky', top: 76, alignSelf: 'start' }}
+    >
+      <List disablePadding>
+        {NAV_ITEMS.map((item) => (
+          <ListItemButton
+            key={item.id}
+            component={RouterLink}
+            to={`/${item.id}`}
+            selected={item.id === active}
+            aria-current={item.id === active ? 'page' : undefined}
+            data-tab={item.id}
+            sx={{ borderRadius: 999, mb: 0.25, '&.Mui-selected': { color: 'primary.main' } }}
+          >
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>{item.icon}</ListItemIcon>
+            <ListItemText primary={item.label} slotProps={{ primary: { fontWeight: 550 } }} />
+          </ListItemButton>
+        ))}
+      </List>
+    </Box>
+  );
+}
+
+function BottomNav({ active }) {
+  return (
+    <Paper
+      component="nav"
+      aria-label="Sections"
+      elevation={0}
+      sx={{
+        display: { xs: 'block', md: 'none' },
+        position: 'fixed',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: (theme) => theme.zIndex.appBar,
+        borderTop: 1,
+        borderColor: 'divider',
+      }}
+    >
+      <BottomNavigation showLabels value={active ?? false}>
+        {NAV_ITEMS.map((item) => (
+          <BottomNavigationAction
+            key={item.id}
+            value={item.id}
+            label={item.label}
+            icon={item.icon}
+            component={RouterLink}
+            to={`/${item.id}`}
+            sx={{ minWidth: 0, px: 0.5 }}
+          />
+        ))}
+      </BottomNavigation>
+    </Paper>
+  );
+}

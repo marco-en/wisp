@@ -115,13 +115,30 @@ export async function launchChrome({ args = [] } = {}) {
         }
         return result.result.value;
       },
-      /** Poll a JS expression until it is truthy; returns its value. */
+      /**
+       * Type into an input or textarea the way a person would, so frameworks
+       * see it: React ignores `el.value = x`, so use the native setter and
+       * dispatch an input event.
+       */
+      fill: (selector, value) =>
+        page.evaluate(`(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) throw new Error('missing ' + ${JSON.stringify(selector)});
+          const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`),
+      /**
+       * Poll a JS expression until it is truthy; returns its value. A DOM node
+       * comes back as true: nodes owned by React can't be serialized.
+       */
       async waitFor(expression, { timeout = 15_000, message = expression } = {}) {
         const deadline = Date.now() + timeout;
+        const wrapped = `(() => { const v = (${expression}); return v instanceof Node ? true : v; })()`;
         let last;
         while (Date.now() < deadline) {
           try {
-            last = await page.evaluate(expression);
+            last = await page.evaluate(wrapped);
             if (last) return last;
           } catch (err) {
             last = err.message;

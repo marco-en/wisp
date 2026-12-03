@@ -1,6 +1,9 @@
 // End-to-end scenario: two people use the real app in two tabs of one headless
 // Chrome. Tabs find each other over BroadcastChannel and the mock tracker
-// (never real trackers). Run by scripts/test-browser.js.
+// (never real trackers). Run by scripts/test-browser.js on the built app.
+//
+// Selectors use the class names the UI components set for this purpose
+// (.composer, .post, .like, .status-list…), not Material UI's own classes.
 
 import path from 'node:path';
 import { createIdentity } from '../../src/core/identity.js';
@@ -11,13 +14,7 @@ const js = (value) => JSON.stringify(value);
 function ui(page) {
   return {
     page,
-    fill: (selector, value) =>
-      page.evaluate(`(() => {
-        const el = document.querySelector(${js(selector)});
-        if (!el) throw new Error('missing ' + ${js(selector)});
-        el.value = ${js(value)};
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`),
+    fill: (selector, value) => page.fill(selector, value),
     click: (selector) =>
       page.evaluate(`(() => {
         const el = document.querySelector(${js(selector)});
@@ -46,6 +43,7 @@ async function post(u, text) {
   await u.page.waitFor(u.postExpr(text), { message: `own post "${text}"` });
 }
 
+/** `base`: URL of the built app, without a trailing slash. */
 export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir = null }) {
   const results = [];
   const step = async (name, fn) => {

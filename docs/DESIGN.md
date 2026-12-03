@@ -230,7 +230,7 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 | Forged or modified posts | Signatures + hash chain |
 | Malicious relay peer | Every message re-validated on receipt |
 | Spam / Sybil identities | Social-distance replication, blocking, size caps, per-room connection caps, usefulness eviction; rate limits later |
-| XSS via content | Text only ever rendered as text (`textContent`), strict CSP |
+| XSS via content | User text only ever rendered as text (React escapes it; no `dangerouslySetInnerHTML`); CSP allows scripts only from the app's origin (inline styles are allowed for Material UI) |
 | DM eavesdropping | End-to-end encryption, hidden recipients |
 | Trackers / observers | See IPs, connection metadata and room membership (interest in authors), never content; private-follow option |
 | Device theft | Keys as safe as the browser profile; backup is password-protected |
@@ -277,6 +277,6 @@ Milestones:
 
 ## 13. Open decisions
 
-- **Stack**: vanilla JS with no build step and zero dependencies (recommended for the prototype) vs TypeScript + Vite + libraries (Trystero, Dexie, `@noble/curves`).
+- **Stack**: decided for the UI: React + Material UI, built with Vite (`src/ui`). The core and networking (`src/core`, `src/net`) stay plain ES modules with no dependencies, loaded directly by Node and browser tests. Still open: TypeScript, and libraries for the lower layers (Trystero, Dexie, `@noble/curves`).
 - **Network scope**: one global network vs named communities (`?net=<name>`, which would prefix every topic).
 - **Defaults for privacy**: per-author rooms on by default (recommended), or opt-in.

@@ -1,0 +1,57 @@
+// The Material UI theme. Light and dark schemes are exposed as CSS variables;
+// the mode follows the system unless the person picks one (ColorModeToggle).
+// Restyle the whole app from here rather than with per-component colours.
+
+import { createTheme } from '@mui/material/styles';
+
+export const fontFamily = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+export const monoFamily = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
+
+export const theme = createTheme({
+  cssVariables: { colorSchemeSelector: 'class' },
+  colorSchemes: {
+    light: {
+      palette: {
+        primary: { main: '#4f46e5' },
+        success: { main: '#16a34a' },
+        warning: { main: '#d97706' },
+        error: { main: '#dc2626' },
+        like: { main: '#e11d48', contrastText: '#ffffff' },
+        background: { default: '#f6f7f9', paper: '#ffffff' },
+        text: { primary: '#16181d', secondary: '#5f6672' },
+        divider: '#e2e5ea',
+      },
+    },
+    dark: {
+      palette: {
+        primary: { main: '#818cf8' },
+        like: { main: '#fb7185', contrastText: '#0f1115' },
+        background: { default: '#0f1115', paper: '#171a20' },
+        text: { primary: '#e8eaed', secondary: '#9aa1ad' },
+        divider: '#2a2f38',
+      },
+    },
+  },
+  shape: { borderRadius: 12 },
+  typography: {
+    fontFamily,
+    h1: { fontSize: '1.35rem', fontWeight: 700, lineHeight: 1.25 },
+    h2: { fontSize: '1.05rem', fontWeight: 700, lineHeight: 1.25 },
+    button: { textTransform: 'none', fontWeight: 600 },
+  },
+  components: {
+    MuiButton: {
+      defaultProps: { disableElevation: true },
+      styleOverrides: { root: { borderRadius: 999, whiteSpace: 'nowrap' } },
+    },
+    MuiCard: {
+      defaultProps: { variant: 'outlined' },
+    },
+    MuiCardContent: {
+      styleOverrides: { root: { '&:last-child': { paddingBottom: 16 } } },
+    },
+    MuiChip: {
+      styleOverrides: { root: { fontWeight: 600 } },
+    },
+  },
+});

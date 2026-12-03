@@ -1,0 +1,86 @@
+// Edit your profile; with `welcome`, the onboarding form shown before you have one.
+
+import { useState } from 'react';
+import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
+import CardContent from '@mui/material/CardContent';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Typography from '@mui/material/Typography';
+import { LIMITS } from '../../core/feed.js';
+import { useServices } from '../state/services.jsx';
+import { useViews } from '../state/views.jsx';
+import { usePublish } from '../state/actions.js';
+import { useToast } from '../state/toast.jsx';
+
+export function ProfileForm({ welcome = false }) {
+  const { identity } = useServices();
+  const views = useViews();
+  const publish = usePublish();
+  const toast = useToast();
+  const current = views.profiles.get(identity.id);
+  const [name, setName] = useState(current?.name ?? '');
+  const [bio, setBio] = useState(current?.bio ?? '');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) return;
+    const body = { name: trimmedName, enc: identity.encryptionPublicKey };
+    if (bio.trim()) body.bio = bio.trim();
+    setBusy(true);
+    const ok = await publish('profile', body);
+    setBusy(false);
+    if (ok && !welcome) toast('Profile saved.', 'success');
+  };
+
+  return (
+    <Card component="form" className={welcome ? 'card profile-form welcome' : 'card profile-form'} onSubmit={submit}>
+      <CardContent>
+        {welcome ? (
+          <>
+            <Typography variant="h1" gutterBottom>
+              Welcome to p2p·social
+            </Typography>
+            <Typography sx={{ mb: 2 }}>
+              There is no account and no server. Your identity is a key pair created in this browser, and posts travel directly
+              between browsers. Pick a name so people recognize you.
+            </Typography>
+          </>
+        ) : (
+          <Typography variant="h2" component="h2" sx={{ mb: 2 }}>
+            Your profile
+          </Typography>
+        )}
+        <Stack spacing={2}>
+          <TextField
+            name="name"
+            label="Name"
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Your name"
+            autoComplete="nickname"
+            slotProps={{ htmlInput: { maxLength: LIMITS.nameLength } }}
+          />
+          <TextField
+            name="bio"
+            label="Bio"
+            value={bio}
+            onChange={(event) => setBio(event.target.value)}
+            placeholder="A few words about you (optional)"
+            multiline
+            minRows={3}
+            slotProps={{ htmlInput: { maxLength: LIMITS.bioLength } }}
+          />
+          <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
+            <Button type="submit" variant="contained" disabled={busy}>
+              {welcome ? 'Create profile' : 'Save'}
+            </Button>
+          </Stack>
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+}

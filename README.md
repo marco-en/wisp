@@ -1,20 +1,27 @@
 # p2p-social
 
 A serverless peer-to-peer social network that runs in the browser: WebRTC between
-peers, IndexedDB for storage, WebCrypto for signatures and encryption. No build step,
-no dependencies.
+peers, IndexedDB for storage, WebCrypto for signatures and encryption. The interface
+is React + Material UI, built with Vite; the core and networking layers are plain
+ES modules with no dependencies.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Try it
 
 ```sh
-npm start        # http://localhost:8080
+npm install
+npm start          # dev server with hot reload: http://localhost:8080
+npm run build      # production build in dist/ (static files for any host)
+npm run preview    # serve dist/ on http://localhost:8080
 ```
 
-Opening `index.html` directly from disk doesn't work: browsers won't load JavaScript
-modules from `file://`, so the page stays on "Starting…". Any static server will do
-(`npm start`, `python3 -m http.server 8080`, or static hosting when deployed).
+The built page carries a strict Content-Security-Policy (see [vite.config.js](vite.config.js));
+the dev server doesn't, because hot reload needs an inline script.
+
+Opening `index.html` or `dist/index.html` directly from disk doesn't work: browsers won't
+load JavaScript modules from `file://`, so the page stays on "Starting…". Serve `dist/`
+from any static server or host.
 
 Open http://localhost:8080 and pick a name. To see two people talking on one machine,
 open a second tab with its own identity: http://localhost:8080/?profile=bob. Tabs find
@@ -42,9 +49,9 @@ Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 
 | Module | Purpose |
 |--------|---------|
-| [src/main.js](src/main.js) | Bootstrap: support checks, one-tab-per-profile lock, storage, networking, UI |
-| [src/ui/app.js](src/ui/app.js) | The interface (hash-routed sections) |
-| [src/ui/dom.js](src/ui/dom.js) | DOM helpers; user content only ever becomes text |
+| [src/main.jsx](src/main.jsx) | Entry point: starts the services, renders the UI |
+| [src/bootstrap.js](src/bootstrap.js) | Support checks, one-tab-per-profile lock, storage, identity, networking |
+| [src/ui/](src/ui/) | The interface: React + Material UI (see below) |
 | [src/core/encoding.js](src/core/encoding.js) | base64url, UTF-8, canonical JSON, random ids |
 | [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password encryption |
 | [src/core/feed.js](src/core/feed.js) | Message format, per-type body schemas, `createMessage`, `verifyMessage` |
@@ -61,6 +68,24 @@ Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 | [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; global and per-author rooms, eviction; invite flow |
 | [src/net/rooms.js](src/net/rooms.js) | Which author rooms to be in: own, viewed, followed, recently viewed; budget and grace period |
 
+## The interface
+
+| Path | Purpose |
+|------|---------|
+| [src/ui/Root.jsx](src/ui/Root.jsx), [src/ui/theme.js](src/ui/theme.js) | Material UI theme (light/dark as CSS variables, follows the system or the toggle) |
+| [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>` |
+| [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
+| [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and list, composer, profile form, avatars, follow buttons, status dots, copy/code boxes |
+| [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
+
+To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an
+entry in `NAV_ITEMS`. Components read data through the hooks in `src/ui/state/`, never
+from the services' internals, and write through `usePublish()`. Restyle from `theme.js`.
+
+The browser tests find elements by plain class names that components set for them
+(`.composer`, `.post`, `.like`, `.status-list`…); keep those when changing markup.
+
 ## Requirements
 
 - Node 22+ for tests and the dev server.
@@ -72,9 +97,10 @@ Next: encrypted direct messages, blocking, and identity backup (milestone 4).
 ```sh
 npm test               # Node unit tests
 npm run test:browser   # headless Chrome: IndexedDB, WebRTC, signaling, and an app scenario
-                       # with two users (local mock tracker; add -- --screenshots <dir>)
+                       # with two users on the built app (local mock tracker; add -- --screenshots <dir>)
 npm run test:live      # two Chrome instances meet through the real public trackers (needs internet)
 ```
 
-Set `CHROME_PATH` if Chrome isn't found. The browser unit tests can also be run by
-hand: start the server and open http://localhost:8080/test/browser/.
+Both browser commands build the app into `dist/` first. Set `CHROME_PATH` if Chrome
+isn't found. The browser unit tests can also be run by hand: `npm start`, then open
+http://localhost:8080/test/browser/.
