@@ -7,6 +7,8 @@ import { verifyMessage } from '../../src/core/feed.js';
 import { loadOrCreateIdentity } from '../../src/core/identity.js';
 import { IdbBackend } from '../../src/core/idb-backend.js';
 import { Store } from '../../src/core/store.js';
+import { BlobStore } from '../../src/core/blobs.js';
+import { makePostImage } from './images.js';
 
 function deleteDatabase(name) {
   return new Promise((resolve, reject) => {
@@ -68,5 +70,41 @@ test('IdbBackend meta values round-trip', async () => {
     await backend.setMeta('settings', { internet: true, rooms: ['a', 'b'] });
     assertEqual(await backend.getMeta('settings'), { internet: true, rooms: ['a', 'b'] }, 'stored value');
     backend.close();
+  });
+});
+
+test('IdbBackend keeps image blobs and their metadata across reopen; an old database is upgraded', async () => {
+  await withDatabase(async (name) => {
+    // A version-1 database, as the app created before images existed.
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('messages', { keyPath: 'id' }).createIndex('author', 'msg.author');
+        request.result.createObjectStore('meta');
+      };
+      request.onsuccess = () => {
+        request.result.close();
+        resolve();
+      };
+      request.onerror = () => reject(request.error);
+    });
+
+    const backend = new IdbBackend(name);
+    await backend.open();
+    const blobs = await new BlobStore(backend).open();
+    const { image, blobs: [display] } = await makePostImage({ label: 'idb' });
+    assertEqual(await blobs.put(image.hash, display.bytes), true, 'stored');
+    backend.close();
+
+    const reopened = new IdbBackend(name);
+    await reopened.open();
+    const again = await new BlobStore(reopened).open();
+    assert(again.has(image.hash), 'metadata after reopen');
+    assertEqual(Array.from(await again.get(image.hash)), Array.from(display.bytes), 'bytes after reopen');
+    assertEqual(await reopened.getBlob('missing'), undefined, 'missing blob');
+    await reopened.deleteBlobs([image.hash]);
+    assertEqual(await reopened.getBlob(image.hash), undefined, 'deleted');
+    assertEqual(await reopened.loadBlobMeta(), [], 'metadata deleted');
+    reopened.close();
   });
 });

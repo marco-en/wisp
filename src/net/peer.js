@@ -1,8 +1,15 @@
-// One WebRTC connection to one peer, carrying a single ordered, reliable data
-// channel. Signaling is non-trickle: createOffer/acceptOffer resolve once ICE
-// gathering is complete (or times out), so each side sends a single message.
+// One WebRTC connection to one peer. Signaling is non-trickle:
+// createOffer/acceptOffer resolve once ICE gathering is complete (or times
+// out), so each side sends a single message.
 //
-// Events: 'open' (peer), 'message' (string), 'close' (peer)
+// Two ordered, reliable data channels, each with its own send queue:
+//   gossip (id 0)  JSON frames of the replication protocol; the connection
+//                  lives and dies with it
+//   blobs  (id 1)  image transfers (DESIGN.md §7.2), kept apart so a large
+//                  download never delays gossip. Small chunks let the two
+//                  channels share the connection fairly.
+//
+// Events: 'open' (peer), 'message' (string), 'blob-message' (string | ArrayBuffer), 'close' (peer)
 // States: 'connecting' -> 'open' -> 'closed'
 
 import { Emitter } from '../core/emitter.js';
@@ -43,10 +50,46 @@ function iceGatheringComplete(pc, timeout) {
   });
 }
 
+/** A data channel plus the frames waiting for room in its send buffer. */
+class Outbox {
+  queue = [];
+  queuedBytes = 0;
+
+  constructor(channel) {
+    this.channel = channel;
+  }
+
+  push(data) {
+    this.queue.push(data);
+    this.queuedBytes += typeof data === 'string' ? data.length : data.byteLength;
+  }
+
+  /** Send queued frames while the buffer has room. Throws if the channel fails. */
+  drain() {
+    const { channel } = this;
+    if (channel.readyState !== 'open') return;
+    while (this.queue.length && channel.bufferedAmount < BUFFER_HIGH) {
+      const data = this.queue.shift();
+      this.queuedBytes -= typeof data === 'string' ? data.length : data.byteLength;
+      channel.send(data);
+    }
+  }
+
+  /** Bytes waiting to go out: queued here plus buffered in the channel. */
+  get backlog() {
+    return this.queuedBytes + (this.channel.readyState === 'open' ? this.channel.bufferedAmount : 0);
+  }
+
+  clear() {
+    this.queue = [];
+    this.queuedBytes = 0;
+  }
+}
+
 export class Peer extends Emitter {
   #pc;
-  #channel;
-  #queue = [];
+  #gossip;
+  #blobs;
   #state = 'connecting';
   #iceGatheringTimeout;
   #connectTimer;
@@ -69,21 +112,33 @@ export class Peer extends Emitter {
     this.#iceGatheringTimeout = iceGatheringTimeout;
     this.#pc = new RTCPeerConnection({ iceServers });
 
-    // Negotiated with a fixed id on both sides: no ondatachannel dance, and the
-    // channel exists before the offer, so the SDP includes a data section.
-    const channel = this.#pc.createDataChannel('gossip', { negotiated: true, id: 0, ordered: true });
-    channel.bufferedAmountLowThreshold = BUFFER_LOW;
-    channel.onopen = () => {
+    // Negotiated with fixed ids on both sides: no ondatachannel dance, and the
+    // channels exist before the offer, so the SDP includes a data section.
+    const gossip = this.#pc.createDataChannel('gossip', { negotiated: true, id: 0, ordered: true });
+    gossip.bufferedAmountLowThreshold = BUFFER_LOW;
+    gossip.onopen = () => {
       if (this.#state !== 'connecting') return;
       clearTimeout(this.#connectTimer);
       this.#state = 'open';
       this.emit('open', this);
-      this.#drain();
+      this.#drain(this.#gossip);
+      this.#drain(this.#blobs);
     };
-    channel.onmessage = (event) => this.emit('message', event.data);
-    channel.onclose = () => this.close();
-    channel.onbufferedamountlow = () => this.#drain();
-    this.#channel = channel;
+    gossip.onmessage = (event) => this.emit('message', event.data);
+    gossip.onclose = () => this.close();
+    gossip.onbufferedamountlow = () => this.#drain(this.#gossip);
+    this.#gossip = new Outbox(gossip);
+
+    // A peer running an older version never opens its side of this channel;
+    // frames sent to it are lost and requests time out, which the blob
+    // exchange handles like any unanswered request.
+    const blobs = this.#pc.createDataChannel('blobs', { negotiated: true, id: 1, ordered: true });
+    blobs.binaryType = 'arraybuffer';
+    blobs.bufferedAmountLowThreshold = BUFFER_LOW;
+    blobs.onopen = () => this.#drain(this.#blobs);
+    blobs.onmessage = (event) => this.emit('blob-message', event.data);
+    blobs.onbufferedamountlow = () => this.#drain(this.#blobs);
+    this.#blobs = new Outbox(blobs);
 
     this.#pc.onconnectionstatechange = () => {
       const state = this.#pc.connectionState;
@@ -135,12 +190,25 @@ export class Peer extends Emitter {
     return true;
   }
 
-  /** Queue a string for sending; it is flushed as the channel buffer drains. */
+  /** Queue a string for the gossip channel; it is flushed as the channel buffer drains. */
   send(data) {
     if (this.#state === 'closed') return false;
-    this.#queue.push(data);
-    this.#drain();
+    this.#gossip.push(data);
+    this.#drain(this.#gossip);
     return true;
+  }
+
+  /** Queue a string or binary frame (ArrayBuffer or typed array) for the blobs channel. */
+  sendBlob(data) {
+    if (this.#state === 'closed') return false;
+    this.#blobs.push(data);
+    this.#drain(this.#blobs);
+    return true;
+  }
+
+  /** Bytes waiting to go out on the blobs channel. */
+  get blobBacklog() {
+    return this.#blobs.backlog;
   }
 
   close() {
@@ -148,9 +216,11 @@ export class Peer extends Emitter {
     this.#state = 'closed';
     clearTimeout(this.#connectTimer);
     clearTimeout(this.#disconnectTimer);
-    this.#queue = [];
+    this.#gossip.clear();
+    this.#blobs.clear();
     try {
-      this.#channel.close();
+      this.#gossip.channel.close();
+      this.#blobs.channel.close();
       this.#pc.close();
     } catch {
       // already closed
@@ -163,13 +233,13 @@ export class Peer extends Emitter {
     return { type, sdp };
   }
 
-  #drain() {
-    const channel = this.#channel;
-    if (this.#state !== 'open' || channel.readyState !== 'open') return;
+  #drain(outbox) {
+    if (this.#state !== 'open') return;
     try {
-      while (this.#queue.length && channel.bufferedAmount < BUFFER_HIGH) channel.send(this.#queue.shift());
+      outbox.drain();
     } catch {
-      this.close();
+      if (outbox === this.#gossip) this.close();
+      else outbox.clear(); // a failed blobs channel only costs image transfers
     }
   }
 }

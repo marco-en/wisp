@@ -3,12 +3,14 @@
 import Stack from '@mui/material/Stack';
 import { DiscoveryCard } from './DiscoveryCard.jsx';
 import { InviteCard } from './InviteCard.jsx';
+import { ImagesCard } from './ImagesCard.jsx';
 import { DeviceCard, PeersCard, RoomsCard, TrackersCard } from './StatusCards.jsx';
 
 export function NetworkPage() {
   return (
     <Stack spacing={1.5}>
       <DiscoveryCard />
+      <ImagesCard />
       <InviteCard />
       <TrackersCard />
       <RoomsCard />

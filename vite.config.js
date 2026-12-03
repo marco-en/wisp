@@ -22,7 +22,8 @@ const CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  // blob: object URLs of stored images; data: their inline placeholders.
+  "img-src 'self' data: blob:",
   "connect-src 'self' wss: ws://localhost:* ws://127.0.0.1:*",
   "base-uri 'none'",
   "form-action 'none'",

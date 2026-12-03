@@ -10,13 +10,17 @@ import { isSupported } from './core/crypto.js';
 import { IdbBackend } from './core/idb-backend.js';
 import { loadOrCreateIdentity } from './core/identity.js';
 import { Store } from './core/store.js';
+import { BlobStore } from './core/blobs.js';
 import { Swarm } from './net/swarm.js';
 import { Network } from './net/network.js';
 import { Rooms } from './net/rooms.js';
+import { BlobExchange } from './net/blob-exchange.js';
+import { Media } from './net/media.js';
 import { DEFAULT_TRACKERS } from './net/tracker-signaling.js';
 
 const NAMESPACE = 'p2p-social/v1';
-const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true };
+// imagePrefetch: 'always' | 'unmetered' | 'never' (DESIGN.md §7.2)
+const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true, imagePrefetch: 'unmetered' };
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 /** A startup failure with a message meant for the person using the app. */
@@ -55,7 +59,17 @@ function lockProfile(name) {
 }
 
 /**
- * @returns {Promise<{ store, swarm, network, rooms, identity, settings, saveSettings, profileName }>}
+ * True on a connection the browser reports as metered (Save-Data, or mobile
+ * data). Only Chromium browsers report it; elsewhere this is always false and
+ * the "Images" setting is the way to save data.
+ */
+function isMetered() {
+  const connection = navigator.connection;
+  return Boolean(connection && (connection.saveData || connection.type === 'cellular'));
+}
+
+/**
+ * @returns {Promise<{ store, blobs, swarm, network, rooms, media, identity, settings, saveSettings, profileName }>}
  */
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
@@ -92,7 +106,12 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   const settings = { ...DEFAULT_SETTINGS, ...((await backend.getMeta('settings')) ?? {}) };
   const saveSettings = (value) => backend.setMeta('settings', { ...value });
 
-  const swarm = new Swarm(store, identity);
+  const blobs = await new BlobStore(backend).open();
+  const swarm = new Swarm(store, identity, { blobs: true });
+  const exchange = new BlobExchange({ swarm, blobs }).start();
+  const media = new Media({ store, blobs, exchange, me: identity.id, prefetch: settings.imagePrefetch, isMetered }).start();
+  navigator.connection?.addEventListener?.('change', () => media.refresh());
+
   const network = new Network({ swarm, namespace: NAMESPACE, trackers: trackersFrom(params.get('trackers')) });
   const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
   if (settings.internet) network.enableInternet();
@@ -102,5 +121,5 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
     network.stop();
   });
 
-  return { store, swarm, network, rooms, identity, settings, saveSettings, profileName };
+  return { store, blobs, swarm, network, rooms, media, identity, settings, saveSettings, profileName };
 }

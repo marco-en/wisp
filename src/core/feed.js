@@ -16,7 +16,16 @@ export const LIMITS = Object.freeze({
   bioLength: 500,
   postLength: 4000,
   sealedCiphertextLength: 12000, // base64url chars
+  // Images (docs/DESIGN.md §4.1): the bytes travel as blobs; a post holds references.
+  images: 4,
+  imageBytes: 350 * 1024, // display version
+  zoomBytes: 1024 * 1024, // zoom version
+  imageSide: 8192, // px, either side
+  thumbLength: 1000, // base64url chars
+  altLength: 420,
 });
+
+export const IMAGE_TYPES = Object.freeze(['image/webp', 'image/jpeg']);
 
 const MESSAGE_FIELDS = ['author', 'body', 'prev', 'seq', 'sig', 'ts', 'type'];
 
@@ -46,13 +55,54 @@ const isSealedBox = (b) =>
   b.keys.length <= MAX_RECIPIENTS &&
   b.keys.every((k) => hasExactKeys(k, ['epk', 'iv', 'wk']) && isB64url(k.epk, PUBLIC_KEY_LENGTH) && isB64url(k.iv, 16) && isB64url(k.wk, 64));
 
+const isSide = (v) => Number.isInteger(v) && v >= 1 && v <= LIMITS.imageSide;
+const VARIANT_FIELDS = ['hash', 'type', 'width', 'height', 'bytes'];
+
+/** Fields of one stored version of an image: the blob's hash and what it must contain. */
+const hasVariantFields = (v, maxBytes) =>
+  isB64url(v.hash, HASH_LENGTH) &&
+  IMAGE_TYPES.includes(v.type) &&
+  isSide(v.width) &&
+  isSide(v.height) &&
+  Number.isInteger(v.bytes) &&
+  v.bytes >= 1 &&
+  v.bytes <= maxBytes;
+
+const isZoomVariant = (v) => hasExactKeys(v, VARIANT_FIELDS) && hasVariantFields(v, LIMITS.zoomBytes);
+
+/** An image in a post: the display version, a placeholder, an optional zoom version and alt text. */
+const isImage = (img) =>
+  hasExactKeys(img, [...VARIANT_FIELDS, 'thumb'], ['zoom', 'alt']) &&
+  hasVariantFields(img, LIMITS.imageBytes) &&
+  isB64url(img.thumb) &&
+  img.thumb.length >= 16 &&
+  img.thumb.length <= LIMITS.thumbLength &&
+  (img.zoom === undefined || (isZoomVariant(img.zoom) && img.zoom.hash !== img.hash)) &&
+  (img.alt === undefined || isText(img.alt, LIMITS.altLength));
+
+const isImageList = (list) =>
+  Array.isArray(list) &&
+  list.length >= 1 &&
+  list.length <= LIMITS.images &&
+  list.every(isImage) &&
+  new Set(list.map((img) => img.hash)).size === list.length;
+
+// text and images are each optional, but a post has at least one of them.
+// sensitive is only ever `true` (absent otherwise), so a post has one signed form.
+const isPostBody = (b) =>
+  hasExactKeys(b, [], ['text', 'images', 'sensitive']) &&
+  (b.text !== undefined || b.images !== undefined) &&
+  (b.text === undefined || isText(b.text, LIMITS.postLength)) &&
+  (b.images === undefined || isImageList(b.images)) &&
+  (b.sensitive === undefined || (b.sensitive === true && b.images !== undefined));
+
 const BODY_VALIDATORS = {
   profile: (b) =>
     hasExactKeys(b, ['name', 'enc'], ['bio']) &&
     isText(b.name, LIMITS.nameLength) &&
     (b.bio === undefined || (typeof b.bio === 'string' && b.bio.length <= LIMITS.bioLength)) &&
     isAuthorId(b.enc), // an X25519 public key has the same encoding as an author id
-  post: (b) => hasExactKeys(b, ['text']) && isText(b.text, LIMITS.postLength),
+  post: isPostBody,
   follow: (b) => hasExactKeys(b, ['target', 'following']) && isAuthorId(b.target) && typeof b.following === 'boolean',
   like: (b) => hasExactKeys(b, ['target', 'value']) && isMessageId(b.target) && typeof b.value === 'boolean',
   dm: isSealedBox,

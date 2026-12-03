@@ -1,6 +1,6 @@
 # Wisp — Design
 
-Status: draft · Last updated: 2026-12-02
+Status: draft · Last updated: 2026-12-03
 
 A serverless social network that runs entirely in the browser. Peers connect over
 WebRTC, store data in IndexedDB, and sign (and where needed, encrypt) everything
@@ -87,7 +87,7 @@ Modelled on Secure Scuttlebutt.
 | Type      | Body |
 |-----------|------|
 | `profile` | `{ name, bio?, enc }` — `enc` is the X25519 public key |
-| `post`    | `{ text }` (later: `reply`, `root`, attachments) |
+| `post`    | `{ text?, images?, sensitive? }`: text, 1–4 images (§4.1), or both (later: `reply`, `root`) |
 | `follow`  | `{ target, following: bool }` |
 | `like`    | `{ target, value: bool }` |
 | `dm`      | encrypted envelope (§7) |
@@ -98,6 +98,37 @@ State changes are new messages, never edits; the latest one wins.
 
 Exact field set, types and lengths per type; size ≤ 16 KB; valid signature;
 `seq` = last + 1 and `prev` = last id. Anything else is dropped.
+
+Because the field set is exact, a client that doesn't know a new field rejects
+the message, and every later message of that log then looks like a gap to it.
+New fields therefore ship in two releases: first every client accepts them, then
+clients start writing them. Image posts follow this rule: release 1 accepts and
+shows them, release 2 adds the composer.
+
+### 4.1 Images in posts
+
+Image bytes never enter the log. A post carries up to 4 references; the bytes
+travel separately as content-addressed blobs (§7.2), so any peer can serve them
+and nobody can swap them.
+
+```
+post: {
+  text?:      string ≤ 4000 chars     // optional when images is present
+  sensitive?: true                    // only with images; absent when false
+  images?: [ {                         // 1–4, display order; no duplicate hashes
+    hash, type, width, height, bytes   // display version: ≤ 1280 px, ≤ 350 KB
+    thumb:  base64url, 16–1000 chars   // tiny blurred placeholder, shown at once
+    zoom?:  { hash, type, width, height, bytes }  // ≤ 2560 px, ≤ 1 MB, for large sources
+    alt?:   string ≤ 420 chars
+  } ]
+}
+```
+
+- `hash` is the base64url SHA-256 of the blob; `type` is `image/webp` or `image/jpeg`; sides are 1–8192 px.
+- `sensitive` may only be `true`, so a post has one signed form. Clients blur its images and fetch nothing until someone taps Show.
+- Width and height let the feed reserve the image's space before any byte arrives.
+- A maximal post (4 images with zoom versions, 1000-char thumbnails, 420-char alt text, 4000 chars of text) fits in 16 KB.
+- Feed layout: 1 image keeps its shape, clamped between 3:4 and 2:1; 2–4 share a 16:9 box (side by side; one tall plus two stacked; 2 × 2), centre-cropped. A full-screen viewer (yet-another-react-lightbox) shows them uncropped, with pinch, wheel and keyboard zoom; zooming in fetches the zoom version.
 
 ## 5. Discovery and signaling
 
@@ -200,6 +231,18 @@ Mitigations:
 - **Multi-hop**: data flows through intermediate peers, so direct connectivity to an author isn't needed.
 - Duplicate connections between the same identities: a deterministic rule (keep the connection initiated by the lexicographically smaller ID) closes the same one on both sides.
 
+### 7.2 Image transfer
+
+Images are pulled on demand, never pushed with gossip (`src/net/blob-exchange.js`, policy in `src/net/media.js`).
+
+- Every connection has a second negotiated data channel, `blobs` (id 1), beside `gossip` (id 0), with its own send queue, so image transfers never delay gossip.
+- `hello` carries `blobs: true` when the sender serves images. Older peers don't, and are never asked.
+- Frames: `{ t: 'bget', hash }` asks for a blob; `{ t: 'bnone', hash }` refuses (not held, or more than 4 MB still queued for that peer); a binary chunk is `hash (32 bytes) | offset (u32 BE) | total (u32 BE) | ≤ 16 KB of data`, in order.
+- Only hashes a signed post references are requested, with the size the post declared. A chunk that disagrees with that size, or bytes that don't hash to the request, end the attempt; that peer is not asked for the blob again for 60 s.
+- Sources: peers holding the author's log first, then the most useful. At most 2 blobs in flight per peer and 6 in total; 15 s without a chunk moves on to the next peer. A blob nobody connected has stays wanted and is retried when peers connect.
+- When: display versions load when a post comes within 800 px of the screen (so a hidden tab loads none); zoom versions when the viewer zooms in. Display versions of followed authors' posts (and your own) are prefetched in the background, newest first, except sensitive posts, and except on metered connections (Save-Data or mobile data, as Chromium reports it) under the default setting. Network → Images: Always / Not on mobile data / Never.
+- Not relayed: if no connected peer has a blob, it waits for one that does.
+
 ### 7.1 Replication set ("social distance")
 
 Yourself + people you follow (hop 1) + people they follow (hop 2), plus on-demand
@@ -223,7 +266,8 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 ## 9. Storage
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
-- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, block list, room priorities).
+- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup).
+- **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good; the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
 - **Web Locks**: a profile can be open in one tab only, so two tabs never write the same log (which would fork it).
@@ -236,6 +280,7 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 | Forged or modified posts | Signatures + hash chain |
 | Malicious relay peer | Every message re-validated on receipt |
 | Spam / Sybil identities | Social-distance replication, blocking, size caps, per-room connection caps, usefulness eviction; rate limits later |
+| Bogus or oversized images | Only blobs a signed post references are fetched; size checked against the post per chunk, hash checked at the end; 350 KB / 1 MB caps; 100 MB cache for strangers' images |
 | XSS via content | User text only ever rendered as text (React escapes it; no `dangerouslySetInnerHTML`); CSP allows scripts only from the app's origin (inline styles are allowed for Material UI) |
 | DM eavesdropping | End-to-end encryption, hidden recipients |
 | Trackers / observers | See IPs, connection metadata and room membership (interest in authors), never content; private-follow option |
@@ -279,7 +324,8 @@ Milestones:
 4. DMs, block list, backup/restore.
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
-7. Later: attachments (hash-addressed chunks), groups, multi-device, PWA/offline.
+7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2 adds the composer (client-side resizing, alt text, sensitive toggle) and own images in the backup; encrypted DM images come with the DM screen.
+8. Later: groups, multi-device, PWA/offline.
 
 ## 13. Open decisions
 

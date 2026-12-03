@@ -22,6 +22,7 @@ import { usePersistentState } from '../state/usePersistentState.js';
 import { splitLinks, timeAgo } from '../lib/format.js';
 import { EmptyState } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
+import { PostImages } from './PostImages.jsx';
 import { AuthorLink, FollowIfNot, ShortId } from './people.jsx';
 
 const PAGE_SIZE = 50;
@@ -51,9 +52,12 @@ export function PostCard({ entry }) {
               · {timeAgo(sortTime(entry), now)}
             </Typography>
           </Stack>
-          <Typography className="post-text" sx={{ mt: 0.25, mb: 0.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-            <PostText text={body.text} />
-          </Typography>
+          {body.text && (
+            <Typography className="post-text" sx={{ mt: 0.25, mb: 0.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+              <PostText text={body.text} />
+            </Typography>
+          )}
+          {body.images && <PostImages images={body.images} sensitive={body.sensitive === true} />}
           <Stack component="footer" direction="row" spacing={1.5} className="post-actions" sx={{ alignItems: 'center' }}>
             <Button
               className={liked ? 'like on' : 'like'}

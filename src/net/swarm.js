@@ -5,14 +5,18 @@
 // and optionally `source` / `topic` labels. Peer (WebRTC) is one; tests use fakes.
 //
 // Frames are JSON:
-//   hello { t, v, author, all, have }  first frame on every connection.
+//   hello { t, v, author, all, have, blobs? }
+//                                      first frame on every connection.
 //                                      have: { author: latestSeq } for the logs
 //                                      the sender holds or wants (0 = wants, has
-//                                      none); all: also send logs not in `have`.
+//                                      none); all: also send logs not in `have`;
+//                                      blobs: true if the sender serves images on
+//                                      the connection's blobs channel (§7.2).
 //   want  { t, have }                  send what follows these seqs (gap repair)
 //   msgs  { t, msgs }                  signed messages, at most ~64 KB per frame
 //
 // Events: 'peers' (connection set or identities changed),
+//         'conn' (conn) for every connection added, before its hello,
 //         'rejected' ({ remote, status, author, reason }) for invalid or forked data.
 //
 // For per-author rooms (DESIGN.md §6) the swarm also tracks, per connection,
@@ -46,15 +50,24 @@ export class Swarm extends Emitter {
   #store;
   #identity;
   #helloTimeout;
+  #blobs;
   #records = new Map(); // conn -> per-connection state
   #wanted = new Set(); // authors we want even if we hold nothing of them yet
   #unsubscribe;
 
-  constructor(store, identity, { helloTimeout = HELLO_TIMEOUT_MS } = {}) {
+  /**
+   * @param {Store}   store
+   * @param {object}  identity
+   * @param {object}  [options]
+   * @param {number}  [options.helloTimeout]  close a connection whose hello hasn't come by then (ms)
+   * @param {boolean} [options.blobs]         announce that we serve images (a BlobExchange is attached)
+   */
+  constructor(store, identity, { helloTimeout = HELLO_TIMEOUT_MS, blobs = false } = {}) {
     super();
     this.#store = store;
     this.#identity = identity;
     this.#helloTimeout = helloTimeout;
+    this.#blobs = blobs;
     this.#unsubscribe = store.on('message', (entry, { local }) => {
       if (local) this.#forward([entry.msg], null);
     });
@@ -87,6 +100,17 @@ export class Swarm extends Emitter {
       if (r.remote && !r.closed && this.#serves(r, author)) count++;
     }
     return count;
+  }
+
+  /**
+   * Identified connections that serve images, best sources for `author`'s
+   * first: those serving their log, then the most useful.
+   */
+  blobPeers(author) {
+    const records = [...this.#records.values()].filter((r) => r.remote && !r.closed && r.blobs && typeof r.conn.sendBlob === 'function');
+    const score = (r) => (author && this.#serves(r, author) ? 1 : 0);
+    records.sort((a, b) => score(b) - score(a) || b.received - a.received);
+    return records.map((r) => r.conn);
   }
 
   /**
@@ -132,6 +156,7 @@ export class Swarm extends Emitter {
       conn,
       remote: null, // author id, once hello arrives
       all: false, // remote wants every log we hold
+      blobs: false, // remote serves images
       interest: new Set(), // authors the remote holds or wants
       holds: new Set(), // authors the remote holds at least one message of
       wants: new Map(), // author -> { have, at }: our recent want requests
@@ -146,12 +171,14 @@ export class Swarm extends Emitter {
     conn.on('message', (data) => this.#onFrame(record, data));
     conn.on('close', () => this.#remove(record));
     record.helloTimer = setTimeout(() => record.remote || conn.close(), this.#helloTimeout);
+    this.emit('conn', conn);
     this.#send(record, {
       t: 'hello',
       v: PROTOCOL_VERSION,
       author: this.#identity.id,
       all: true, // open replication for now; social-distance sets come later
       have: this.#hello(),
+      ...(this.#blobs && typeof conn.sendBlob === 'function' ? { blobs: true } : {}),
     });
     this.emit('peers');
   }
@@ -237,6 +264,7 @@ export class Swarm extends Emitter {
     clearTimeout(record.helloTimer);
     record.remote = remote;
     record.all = frame.all === true;
+    record.blobs = frame.blobs === true;
     this.#learn(record, have);
     this.emit('peers');
     this.#sendMissingFor(record, have, record.all);

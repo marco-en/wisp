@@ -4,6 +4,8 @@
 export class MemoryBackend {
   #messages = new Map();
   #meta = new Map();
+  #blobs = new Map(); // hash -> Uint8Array
+  #blobMeta = new Map(); // hash -> { hash, bytes, lastUsed }
 
   async open() {}
 
@@ -22,6 +24,31 @@ export class MemoryBackend {
 
   async setMeta(key, value) {
     this.#meta.set(key, value);
+  }
+
+  async loadBlobMeta() {
+    return [...this.#blobMeta.values()].map((meta) => ({ ...meta }));
+  }
+
+  async getBlob(hash) {
+    const bytes = this.#blobs.get(hash);
+    return bytes ? bytes.slice() : undefined;
+  }
+
+  async putBlob(meta, bytes) {
+    this.#blobs.set(meta.hash, bytes.slice());
+    this.#blobMeta.set(meta.hash, { ...meta });
+  }
+
+  async putBlobMeta(meta) {
+    if (this.#blobs.has(meta.hash)) this.#blobMeta.set(meta.hash, { ...meta });
+  }
+
+  async deleteBlobs(hashes) {
+    for (const hash of hashes) {
+      this.#blobs.delete(hash);
+      this.#blobMeta.delete(hash);
+    }
   }
 
   close() {}

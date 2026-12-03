@@ -3,8 +3,13 @@
 // Object stores:
 //   messages  { id, msg }   keyPath 'id', index 'author' on msg.author
 //   meta      any value     out-of-line keys (identity keys, settings, ...)
+//   blobs     Uint8Array    out-of-line key: the blob's hash            (v2)
+//   blobMeta  { hash, bytes, lastUsed }  keyPath 'hash', loaded at startup (v2)
+//
+// Blob bytes and their metadata live apart so startup reads only the small
+// records, never the images.
 
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function done(request) {
   return new Promise((resolve, reject) => {
@@ -36,6 +41,8 @@ export class IdbBackend {
         db.createObjectStore('messages', { keyPath: 'id' }).createIndex('author', 'msg.author');
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+      if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+      if (!db.objectStoreNames.contains('blobMeta')) db.createObjectStore('blobMeta', { keyPath: 'hash' });
     };
     this.#db = await done(request);
     // Let a newer version of the app (in another tab) upgrade the schema.
@@ -61,6 +68,39 @@ export class IdbBackend {
   async setMeta(key, value) {
     const tx = this.#db.transaction('meta', 'readwrite', { durability: 'strict' });
     tx.objectStore('meta').put(value, key);
+    return committed(tx);
+  }
+
+  async loadBlobMeta() {
+    return done(this.#db.transaction('blobMeta', 'readonly').objectStore('blobMeta').getAll());
+  }
+
+  async getBlob(hash) {
+    const value = await done(this.#db.transaction('blobs', 'readonly').objectStore('blobs').get(hash));
+    return value === undefined ? undefined : new Uint8Array(value);
+  }
+
+  async putBlob(meta, bytes) {
+    // Default durability: a blob lost in a crash is fetched again from peers.
+    const tx = this.#db.transaction(['blobs', 'blobMeta'], 'readwrite');
+    tx.objectStore('blobs').put(bytes, meta.hash);
+    tx.objectStore('blobMeta').put(meta);
+    return committed(tx);
+  }
+
+  async putBlobMeta(meta) {
+    const tx = this.#db.transaction('blobMeta', 'readwrite');
+    tx.objectStore('blobMeta').put(meta);
+    return committed(tx);
+  }
+
+  async deleteBlobs(hashes) {
+    if (!hashes.length) return;
+    const tx = this.#db.transaction(['blobs', 'blobMeta'], 'readwrite');
+    for (const hash of hashes) {
+      tx.objectStore('blobs').delete(hash);
+      tx.objectStore('blobMeta').delete(hash);
+    }
     return committed(tx);
   }
 

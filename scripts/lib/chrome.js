@@ -153,6 +153,8 @@ export async function launchChrome({ args = [] } = {}) {
       },
       setViewport: (w, h, mobile = false) =>
         cdp.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile }),
+      /** Make this the visible tab: hidden tabs don't render, so IntersectionObserver never fires there. */
+      bringToFront: () => cdp.send('Page.bringToFront'),
       setColorScheme: (value) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }),
       async close() {
         cdp.close();

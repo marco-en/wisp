@@ -5,6 +5,10 @@ import { Store } from '../src/core/store.js';
 import { MemoryBackend } from '../src/core/memory-backend.js';
 import { createIdentity } from '../src/core/identity.js';
 import { Swarm } from '../src/net/swarm.js';
+import { BlobStore } from '../src/core/blobs.js';
+import { hashB64url } from '../src/core/crypto.js';
+import { BlobExchange } from '../src/net/blob-exchange.js';
+import { Media } from '../src/net/media.js';
 
 /** Resolve once `predicate()` is truthy; reject after `timeout` ms. */
 export async function until(predicate, { timeout = 2000, message = 'condition' } = {}) {
@@ -38,6 +42,18 @@ export class FakeConn extends Emitter {
     setTimeout(() => other && !other.closed && other.emit('message', data), 0);
   }
 
+  /** The blobs channel: strings or binary frames, delivered as 'blob-message' (binary as an ArrayBuffer copy). */
+  sendBlob(data) {
+    if (this.closed) throw new Error('closed');
+    const copy = typeof data === 'string' ? data : ArrayBuffer.isView(data) ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : data.slice(0);
+    this.blobsSent.push(copy);
+    const other = this.other;
+    setTimeout(() => other && !other.closed && other.emit('blob-message', copy), 0);
+    return true;
+  }
+
+  blobsSent = [];
+
   close() {
     if (this.closed) return;
     this.closed = true;
@@ -62,6 +78,29 @@ export async function createNode(swarmOptions) {
   await store.open();
   const swarm = new Swarm(store, identity, swarmOptions);
   return { identity, store, swarm };
+}
+
+/** A node that also stores and exchanges image blobs: + blobs, exchange, media. */
+export async function createMediaNode({ exchange: exchangeOptions = {}, media: mediaOptions = {} } = {}) {
+  const identity = await createIdentity();
+  const backend = new MemoryBackend();
+  const store = new Store(backend);
+  await store.open();
+  const blobs = await new BlobStore(backend).open();
+  const swarm = new Swarm(store, identity, { blobs: true });
+  const exchange = new BlobExchange({ swarm, blobs, ...exchangeOptions }).start();
+  const media = new Media({ store, blobs, exchange, me: identity.id, ...mediaOptions }).start();
+  return { identity, store, swarm, blobs, exchange, media };
+}
+
+/**
+ * Bytes for a fake image plus the post entry describing it. Returns
+ * { bytes, hash, image } where image is a valid entry for a post's `images`.
+ */
+export async function fakeImage(size = 1000, { fill = Math.floor(Math.random() * 256), ...fields } = {}) {
+  const bytes = new Uint8Array(size).map((_, i) => (i * 31 + fill) & 0xff);
+  const hash = await hashB64url(bytes);
+  return { bytes, hash, image: { hash, type: 'image/webp', width: 1280, height: 960, bytes: size, thumb: 'A'.repeat(40), ...fields } };
 }
 
 /** Connect two nodes; `a` initiates. Returns [connOfA, connOfB]. */

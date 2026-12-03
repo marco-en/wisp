@@ -10,6 +10,10 @@ import { Store } from '../../src/core/store.js';
 import { Peer } from '../../src/net/peer.js';
 import { Swarm } from '../../src/net/swarm.js';
 import { Network } from '../../src/net/network.js';
+import { BlobStore } from '../../src/core/blobs.js';
+import { BlobExchange } from '../../src/net/blob-exchange.js';
+import { Media } from '../../src/net/media.js';
+import { makePostImage } from './images.js';
 
 const ICE = [];
 
@@ -65,6 +69,60 @@ test('Peer: queued data drains in order under backpressure', async () => {
   assert(inOrder, 'chunks arrived in order');
   a.close();
   b.close();
+});
+
+test('Peer: the blobs channel carries binary frames beside gossip', async () => {
+  const [a, b] = await connectPeers();
+  const blobs = [];
+  const gossip = [];
+  b.on('blob-message', (m) => blobs.push(m));
+  b.on('message', (m) => gossip.push(m));
+  const frame = new Uint8Array(16 * 1024).map((_, i) => i & 0xff);
+  for (let i = 0; i < 64; i++) a.sendBlob(frame); // 1 MB of image chunks
+  a.sendBlob('{"t":"bnone"}');
+  a.send('gossip still flows');
+  await until(() => gossip.length === 1, { message: 'gossip frame' });
+  await until(() => blobs.length === 65, { message: 'all blob frames', timeout: 20_000 });
+  assert(blobs[0] instanceof ArrayBuffer, 'binary frames arrive as ArrayBuffer');
+  assertEqual(Array.from(new Uint8Array(blobs[63]).subarray(0, 4)), [0, 1, 2, 3], 'content');
+  assertEqual(blobs[64], '{"t":"bnone"}', 'strings stay strings');
+  assertEqual(a.blobBacklog, 0, 'nothing left to send');
+  a.close();
+  b.close();
+});
+
+test('Images: a post with a zoom version syncs, and its blobs are fetched over WebRTC', async () => {
+  const nodes = [];
+  for (let i = 0; i < 2; i++) {
+    const identity = await createIdentity();
+    const backend = new MemoryBackend();
+    const store = new Store(backend);
+    await store.open();
+    const blobs = await new BlobStore(backend).open();
+    const swarm = new Swarm(store, identity, { blobs: true });
+    const exchange = new BlobExchange({ swarm, blobs }).start();
+    const media = new Media({ store, blobs, exchange, me: identity.id, prefetch: 'never' }).start();
+    nodes.push({ identity, store, blobs, swarm, media });
+  }
+  const [author, reader] = nodes;
+  const { image, blobs } = await makePostImage({ label: 'webrtc', zoom: true });
+  for (const blob of blobs) await author.blobs.put(blob.hash, blob.bytes);
+  const entry = await author.store.publish(author.identity, 'post', { images: [image] });
+
+  const [a, b] = await connectPeers();
+  author.swarm.add(a);
+  reader.swarm.add(b);
+  try {
+    await until(() => reader.store.get(entry.id), { message: 'post synced' });
+    reader.media.request(image.hash);
+    reader.media.request(image.zoom.hash);
+    await until(() => reader.blobs.has(image.hash) && reader.blobs.has(image.zoom.hash), { message: 'both versions fetched', timeout: 20_000 });
+    assertEqual(Array.from(await reader.blobs.get(image.zoom.hash)), Array.from(blobs[1].bytes), 'zoom bytes');
+  } finally {
+    a.close();
+    b.close();
+    for (const node of nodes) node.swarm.close();
+  }
 });
 
 test('Peer: closing one side closes the other', async () => {

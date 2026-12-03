@@ -59,7 +59,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   const shot = async (page, name) => screenshotDir && page.screenshot(path.join(screenshotDir, `${name}.png`));
   const appUrl = (profile) => `${base}/?profile=${profile}&trackers=${encodeURIComponent(trackerUrl)}`;
 
-  let alice, bob, aliceId;
+  let alice, bob, carol, aliceId;
   try {
     await step('alice creates a profile and posts', async () => {
       alice = ui(await chrome.openPage(appUrl('alice')));
@@ -172,6 +172,70 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       });
     });
 
+    // Carol (test/e2e/image-peer.html) posts images; the app has no image composer yet.
+    const imgsLoaded = (post, n) =>
+      bob.postExpr(post, `?.querySelectorAll('.post-image img[src^="blob:"]')`) +
+      ` && [...${bob.postExpr(post, `.querySelectorAll('.post-image img[src^="blob:"]')`)}].filter((i) => i.complete && i.naturalWidth > 0).length === ${n}`;
+
+    await step('a post with 3 images shows as a grid, fetched from the author', async () => {
+      carol = await chrome.openPage(`${new URL(base).origin}/test/e2e/image-peer.html`);
+      await carol.waitFor('window.__carol?.ready', { message: 'carol online' });
+      await carol.waitFor('window.__carol.peers() >= 1', { message: 'carol connected', timeout: 30_000 });
+      await bob.page.bringToFront(); // images load only near the screen, and a background tab has none
+      await bob.go('#/everyone');
+      await bob.page.waitFor(bob.postExpr('Three pictures from Carol', `?.querySelector('.post-images[data-count="3"]')`), { message: 'grid at bob' });
+      await bob.page.waitFor(imgsLoaded('Three pictures from Carol', 3), { message: 'all 3 images loaded', timeout: 20_000 });
+      const layout = await bob.page.evaluate(`(() => {
+        const grid = ${bob.postExpr('Three pictures from Carol', `.querySelector('.post-images')`)};
+        const tiles = [...grid.querySelectorAll('.post-image')].map((t) => t.getBoundingClientRect());
+        const box = grid.getBoundingClientRect();
+        return { ratio: box.width / box.height, tall: tiles[0].height / tiles[1].height, alt: grid.querySelectorAll('.post-image img[alt="A blue test card labelled One"]').length };
+      })()`);
+      if (Math.abs(layout.ratio - 16 / 9) > 0.05) throw new Error(`grid ratio ${layout.ratio}`);
+      if (layout.tall < 1.9) throw new Error(`first of 3 tiles should span both rows (x${layout.tall})`);
+      if (layout.alt !== 1) throw new Error('alt text missing on the image');
+    });
+
+    await step('the viewer opens, zooms, and fetches the zoom version', async () => {
+      await bob.page.evaluate(bob.postExpr('Three pictures from Carol', `.querySelector('.post-image button').click()`));
+      await bob.page.waitFor(`document.querySelector('.yarl__counter')?.textContent.replace(/\\s/g, '') === '1/3'`, { message: 'viewer open on image 1 of 3' });
+      await bob.page.waitFor(`history.state?.wispViewer === true`, { message: 'history entry for the back button' });
+      await shot(bob.page, '10-viewer');
+      for (let i = 0; i < 2; i++) {
+        await bob.page.evaluate(`document.querySelector('button[aria-label="Zoom in"]').click()`);
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      await bob.page.waitFor(`[...document.querySelectorAll('.yarl__slide img')].some((i) => i.complete && i.naturalWidth === 2560)`, {
+        message: 'zoom version (2560 px) shown',
+        timeout: 20_000,
+      });
+      await bob.page.evaluate(`history.back()`); // the phone's back button
+      await bob.page.waitFor(`!document.querySelector('.yarl__root') && !history.state?.wispViewer`, { message: 'viewer closed by back' });
+      if ((await bob.page.evaluate('location.hash')) !== '#/everyone') throw new Error('back moved away from the feed');
+    });
+
+    await step('a sensitive post loads nothing until Show', async () => {
+      await bob.page.waitFor(bob.postExpr('Sensitive test', `?.querySelector('.sensitive-cover')`), { message: 'sensitive cover' });
+      await new Promise((r) => setTimeout(r, 500));
+      if (await bob.page.evaluate(bob.postExpr('Sensitive test', `.querySelector('img[src^="blob:"]')`))) throw new Error('sensitive image loaded before Show');
+      await shot(bob.page, '09-images');
+      await bob.page.evaluate(bob.postExpr('Sensitive test', `.querySelector('.sensitive-cover button').click()`));
+      await bob.page.waitFor(imgsLoaded('Sensitive test', 1), { message: 'sensitive image after Show', timeout: 20_000 });
+      await bob.page.evaluate(bob.postExpr('Three pictures from Carol', `.scrollIntoView({ block: 'center' })`));
+      await new Promise((r) => setTimeout(r, 300));
+      await shot(bob.page, '11-grid');
+    });
+
+    await step('the network section has the image download setting', async () => {
+      await bob.go('#/network');
+      await bob.page.waitFor(`document.querySelector('.images-settings input[value="unmetered"]')?.checked`, { message: 'default: not on mobile data' });
+      await bob.page.waitFor(`/^Stored here: (?!0\\.0 )[\\d.]+ MB/.test(document.querySelector('.image-usage')?.textContent)`, { message: 'storage shown' });
+      await bob.page.evaluate(`document.querySelector('.images-settings input[value="never"]').click()`);
+      await bob.page.waitFor(`document.querySelector('.images-settings input[value="never"]').checked`, { message: 'setting changed' });
+      await bob.page.evaluate(`document.querySelector('.images-settings input[value="unmetered"]').click()`);
+      await bob.go('#/home');
+    });
+
     await step('a second tab with the same profile is refused', async () => {
       const dup = await chrome.openPage(appUrl('alice'));
       await dup.waitFor(`document.querySelector('.fatal h1')?.textContent === 'Already open in another tab'`);
@@ -208,7 +272,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   } catch {
     // the failing step is already recorded
   }
-  const errors = [...(alice?.page.errors ?? []), ...(bob?.page.errors ?? [])];
+  const errors = [...(alice?.page.errors ?? []), ...(bob?.page.errors ?? []), ...(carol?.errors ?? [])];
   if (errors.length) results.push({ name: 'no page errors', ok: false, error: errors.join('\n') });
   return results;
 }
