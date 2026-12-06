@@ -210,13 +210,27 @@ export class TrackerSignaling extends Emitter {
       return this.#scheduleReconnect(socket);
     }
     socket.ws = ws;
-    const connectTimer = setTimeout(() => {
-      if (socket.ws === ws && ws.readyState === 0) {
-        socket.error = 'connection timed out';
-        ws.onclose(); // handle it now: a socket still connecting may report its close late
+    // The connection is gone (or never came): once per socket, however we learn it.
+    const lost = () => {
+      clearTimeout(connectTimer);
+      if (socket.ws !== ws) return;
+      socket.ws = null;
+      for (const room of this.#rooms.values()) clearTimeout(room.timers.get(url));
+      // A connection that never answered counts against the tracker; one that
+      // worked and later dropped doesn't (the reconnect will tell).
+      if (!socket.answered) this.emit('health', url, false);
+      if (!this.#stopped) this.#scheduleReconnect(socket);
+    };
+    // Give up on a socket still connecting. Not every WebSocket reports a
+    // close after a failed connection (Node 22 reports only the error).
+    const abandon = (error) => {
+      socket.error = error;
+      lost();
+      try {
         ws.close();
-      }
-    }, CONNECT_TIMEOUT_MS);
+      } catch {}
+    };
+    const connectTimer = setTimeout(() => ws.readyState === 0 && abandon('connection timed out'), CONNECT_TIMEOUT_MS);
     ws.onopen = () => {
       clearTimeout(connectTimer);
       if (socket.ws !== ws) return; // given up on, or no longer listed
@@ -232,18 +246,10 @@ export class TrackerSignaling extends Emitter {
     };
     ws.onmessage = (event) => socket.ws === ws && this.#onMessage(socket, event.data);
     ws.onerror = () => {
-      socket.error = 'connection error';
+      if (ws.readyState === 0) abandon('connection error');
+      else socket.error = 'connection error';
     };
-    ws.onclose = () => {
-      clearTimeout(connectTimer);
-      if (socket.ws !== ws) return;
-      socket.ws = null;
-      for (const room of this.#rooms.values()) clearTimeout(room.timers.get(url));
-      // A connection that never answered counts against the tracker; one that
-      // worked and later dropped doesn't (the reconnect will tell).
-      if (!socket.answered) this.emit('health', url, false);
-      if (!this.#stopped) this.#scheduleReconnect(socket);
-    };
+    ws.onclose = lost;
     this.emit('status');
   }
 
