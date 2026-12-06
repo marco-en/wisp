@@ -12,7 +12,8 @@
 //
 // Events: 'status' when a discovery mechanism is switched on or off, a room is
 // joined or left, or tracker state changes; 'pairing' (peer, topic) when a
-// connection in a pairing room opens.
+// connection in a pairing room opens; 'tracker-health' (url, ok) as
+// TrackerSignaling reports it.
 
 import { Emitter } from '../core/emitter.js';
 import { Peer, DEFAULT_ICE_SERVERS } from './peer.js';
@@ -173,6 +174,13 @@ export class Network extends Emitter {
     return [...this.#trackers];
   }
 
+  /** Use these trackers from now on (TrackerBook's list as it changes). */
+  setTrackers(urls) {
+    this.#trackers = [...urls];
+    this.#tracker?.setTrackers(this.#trackers);
+    this.emit('status');
+  }
+
   /** Per-tracker connection state: [{ url, state, error }]. */
   trackerStatus() {
     return this.#tracker?.status() ?? this.#trackers.map((url) => ({ url, state: 'off', error: null }));
@@ -194,6 +202,7 @@ export class Network extends Emitter {
     });
     this.#tracker.on('peer', (peer, topic) => this.#adopt(peer, 'internet', topic));
     this.#tracker.on('status', () => this.emit('status'));
+    this.#tracker.on('health', (url, ok) => this.emit('tracker-health', url, ok));
     if (this.#joinGlobal) this.#tracker.join(GLOBAL_TOPIC);
     for (const author of this.#rooms) this.#tracker.join(authorTopic(author));
     for (const topic of this.#pairing) this.#tracker.join(topic);

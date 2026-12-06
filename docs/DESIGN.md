@@ -338,7 +338,7 @@ which mechanism produced a connection.
 
 | Mechanism | How | Requires | Visibility |
 |-----------|-----|----------|------------|
-| **WebTorrent trackers** (default) | Announce on a shared info-hash; the tracker relays SDP offers/answers between peers in the same swarm | Public `wss://` trackers (e.g. `tracker.openwebtorrent.com`, `tracker.webtorrent.dev`) | Tracker sees IPs, SDPs and which info-hashes you join; never content |
+| **WebTorrent trackers** (default) | Announce on a shared info-hash; the tracker relays SDP offers/answers between peers in the same swarm | Public `wss://` trackers, from a list each client keeps up to date (§5.1) | Tracker sees IPs, SDPs and which info-hashes you join; never content |
 | **Manual invite** | Copy/paste (or QR) a compressed offer code, then an answer code | Any side channel | Fully serverless |
 | **BroadcastChannel** | Tabs of the same browser discover each other | Nothing | Dev/testing |
 
@@ -348,6 +348,25 @@ which mechanism produced a connection.
 - **Either side may dial**: a peer answers any offer unless it is already connected (or connecting) to that tracker peer id. If two peers dial each other at once (glare), each ends up holding one answered and one accepted connection to the other; both keep the one initiated by the smaller tracker peer id and close the other. (An earlier rule, "only the smaller id initiates", deadlocked per-author rooms: a newcomer with a large id was never dialed by members that already had enough peers.)
 - **Offers only where someone is**: the tracker's announce reply carries the room size (`complete + incomplete`, which counts us). The first announce in a room goes out without offers; offers follow, right away, only if the reply shows somebody else there. Empty rooms never spend an `RTCPeerConnection`. At most 30 unanswered offers exist at once.
 - **Announce cadence**: every 30 s while a room wants peers; afterwards the tracker's `interval`, clamped to 30–120 s. The global room makes 3 offers per announce until we have 8 connections.
+- **Connect timeout**: a tracker whose socket hasn't opened after 15 s is given up on and retried with backoff (2 s doubling to 60 s). A firewall that drops packets would otherwise leave it "connecting" for minutes.
+
+### 5.1 The tracker list
+
+Public WebTorrent trackers come and go. Each client keeps its own list, updates it while running and saves it (meta `trackers`), so a restart begins from what worked last time ([src/net/tracker-book.js](../src/net/tracker-book.js)). Trackers come from three sources, in order of trust:
+
+| Source | Where from | Used |
+|--------|-----------|------|
+| **Built-in** | `DEFAULT_TRACKERS` in the code | Always |
+| **Site** | `trackers.json` next to the app, fetched at start and every 6 h (every 30 min after a failure) | While listed, and for 30 days after the last fetch that listed it |
+| **Peers** | The `trackers` field of a peer's `hello` (§7): up to 8 trackers that answered that peer in the last 7 days | Reserve only (below) |
+
+- **Why the site list is trusted and peers are not.** The site list comes from the server that sends the code, so it adds no new party to trust. A peer could name a tracker it runs, which would see the IPs and per-author rooms of whoever uses it, so it would learn who follows whom (§6). Peer-named trackers therefore form a **reserve**. One enters the reserve once **two different identities** name it, or once it has answered us before. It is used only while **fewer than 2 trusted trackers work**. Then up to 3 reserve trackers are added, those that answered us most recently first. A reserve tracker in use stays for the session until it goes down itself, so the list doesn't flap. A reserve tracker that went down is tried again after an hour.
+- **Health.** A tracker *works* when it answers an announce on a connection; it is *down* after 3 connection attempts in a row fail (no answer, refusal, or the 15 s timeout). Both are saved, so if the trusted trackers were down when the page closed, the reserve is in use from the first second of the next start.
+- **Overlap.** Clients meet only on trackers they share. Dropping a tracker from the site list removes it from clients only 30 days later, so old and new lists overlap. Add a new tracker first and remove the old one later; never swap the whole list at once. A failed or empty site fetch changes nothing.
+- **Forgetting.** Untrusted entries are dropped once nobody has listed or named them for 30 days, unless they answered us in the last 90: those stay as fallbacks. At most 64 entries are kept. Peer-named ones that never worked for us are evicted first, so peers naming many trackers can't push out the ones that worked.
+- **What is accepted.** Only `wss://` URLs to DNS names: no IP literals, no `localhost` or `.local`/`.lan`/`.internal` names, no credentials. A peer can't point us at a device on our own network.
+- **Overrides.** `?trackers=<urls>` uses exactly those trackers: nothing is fetched, learned or shared (development and tests).
+- **Maintenance.** `npm run check:trackers` tests every built-in and site tracker with a full offer/answer relay through two simulated peers (`-- --candidates` adds the community list at ngosang/trackerslist). Keep `DEFAULT_TRACKERS` and `public/trackers.json` in step.
 
 ## 6. Per-author rooms
 
@@ -400,7 +419,7 @@ parameters marked *as built* where they differ from or refine the original plan.
 | Popular author (large room) | The tracker hands out a random subset; the 1–3 per-room target keeps the cost flat |
 | Author with no online holders | Room is empty; fall back to multi-hop gossip from the global swarm |
 | Sybil peers flood a room and serve nothing | Per-room connection cap plus usefulness eviction; signatures make bad data harmless, so the attack only wastes slots |
-| Tracker down | Several trackers in parallel; per-author rooms degrade to global plus gossip |
+| Tracker down | Several trackers in parallel; a kept list with a reserve learned from peers (§5.1); per-author rooms degrade to global plus gossip |
 
 ### Privacy trade-off
 
@@ -417,7 +436,7 @@ Mitigations:
 ## 7. Replication (gossip)
 
 - One ordered, reliable data channel per peer; JSON frames.
-- `hello { v, author, all, have: {authorId: latestSeq}, session }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection. `session` is a random id per page load (8–32 letters and digits), used only to resolve duplicate connections; older peers don't send it.
+- `hello { v, author, all, have: {authorId: latestSeq}, session, trackers }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection. `session` is a random id per page load (8–32 letters and digits), used only to resolve duplicate connections; older peers don't send it. `trackers` lists up to 8 tracker URLs that answered the sender in the last 7 days (§5.1); older peers neither send nor read it.
 - Each side sends what the other lacks for authors in the other's set, in ~64 KB batches with backpressure (`bufferedAmountLowThreshold`).
 - New messages are forwarded to all other connected peers; duplicates (already stored) are not forwarded, which ends flooding loops.
 - Gaps: on receiving seq 10 while holding 5, send `want { have: {author: 5} }` (throttled per peer and author).

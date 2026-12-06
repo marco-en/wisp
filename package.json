@@ -15,7 +15,8 @@
     "test": "node --test \"test/*.test.js\"",
     "test:browser": "node scripts/test-browser.js",
     "test:live": "node scripts/test-live.js",
-    "tracker": "node scripts/lib/mock-tracker.js"
+    "tracker": "node scripts/lib/mock-tracker.js",
+    "check:trackers": "node scripts/check-trackers.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

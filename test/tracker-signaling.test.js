@@ -201,3 +201,48 @@ test('a separate room connects two peers already connected elsewhere, once', asy
     b.sig.stop();
   }
 });
+
+test('setTrackers connects to new trackers and leaves removed ones, keeping peers', async () => {
+  const second = await startMockTracker({ interval: 1 });
+  const ns = namespace();
+  const [a, b] = [signaler({ namespace: ns }), signaler({ namespace: ns })];
+  const health = [];
+  a.sig.on('health', (url, ok) => health.push({ url, ok }));
+  const states = (node) => Object.fromEntries(node.sig.status().map((s) => [s.url, s.state]));
+  try {
+    a.sig.join('global');
+    b.sig.join('global');
+    await until(() => a.open().length === 1, { message: 'connected through the first tracker', timeout: 3000 });
+    assert.deepEqual(health, [{ url: tracker.url, ok: true }]);
+
+    a.sig.setTrackers([tracker.url, second.url]);
+    await until(() => states(a)[second.url] === 'open', { message: 'second tracker open' });
+    await until(() => health.some((h) => h.url === second.url && h.ok), { message: 'second tracker answered' });
+
+    a.sig.setTrackers([second.url]);
+    assert.deepEqual(Object.keys(states(a)), [second.url]);
+    await sleep(300);
+    assert.equal(a.open().length, 1, 'the connection made through a removed tracker stays');
+  } finally {
+    a.sig.stop();
+    b.sig.stop();
+    await second.close();
+  }
+});
+
+test('a tracker that cannot be reached is reported unhealthy, and stop() reports nothing', async () => {
+  const dead = 'ws://127.0.0.1:1';
+  const node = signaler({ namespace: namespace(), trackers: [dead, tracker.url] });
+  const health = [];
+  node.sig.on('health', (url, ok) => health.push({ url, ok }));
+  try {
+    node.sig.join('global');
+    await until(() => health.some((h) => h.url === dead && !h.ok), { message: 'dead tracker reported' });
+    await until(() => health.some((h) => h.url === tracker.url && h.ok), { message: 'live tracker reported' });
+  } finally {
+    const before = health.length;
+    node.sig.stop();
+    await sleep(50);
+    assert.equal(health.length, before, 'closing on purpose is not a failure');
+  }
+});

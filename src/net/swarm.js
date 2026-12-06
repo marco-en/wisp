@@ -5,7 +5,7 @@
 // and optionally `source` / `topic` labels. Peer (WebRTC) is one; tests use fakes.
 //
 // Frames are JSON:
-//   hello { t, v, author, all, have, blobs?, session? }
+//   hello { t, v, author, all, have, blobs?, session?, trackers? }
 //                                      first frame on every connection.
 //                                      have: { author: latestSeq } for the logs
 //                                      the sender holds or wants (0 = wants, has
@@ -14,12 +14,16 @@
 //                                      the connection's blobs channel (§7.2);
 //                                      session: random id of the sender's swarm
 //                                      (one per page load), for duplicate
-//                                      connections (below).
+//                                      connections (below); trackers: tracker
+//                                      URLs that worked for the sender lately
+//                                      (DESIGN.md §5.1), added through the
+//                                      `helloExtras` option.
 //   want  { t, have }                  send what follows these seqs (gap repair)
 //   msgs  { t, msgs }                  signed messages, at most ~64 KB per frame
 //
 // Events: 'peers' (connection set or identities changed),
 //         'conn' (conn) for every connection added, before its hello,
+//         'hello' (remote, frame) for every hello accepted (frame untrusted),
 //         'rejected' ({ remote, status, author, reason }) for invalid or forked data.
 //
 // `author` in a hello is the log the sender writes: on a linked device (§3.2)
@@ -60,6 +64,7 @@ export class Swarm extends Emitter {
   #identity;
   #helloTimeout;
   #blobs;
+  #helloExtras;
   #records = new Map(); // conn -> per-connection state
   #wanted = new Set(); // authors we want even if we hold nothing of them yet
   #session = randomId(); // this page load, as peers see it in our hello
@@ -71,13 +76,15 @@ export class Swarm extends Emitter {
    * @param {object}  [options]
    * @param {number}  [options.helloTimeout]  close a connection whose hello hasn't come by then (ms)
    * @param {boolean} [options.blobs]         announce that we serve images (a BlobExchange is attached)
+   * @param {Function} [options.helloExtras]  () => object: more fields for our hello (never overriding the swarm's own)
    */
-  constructor(store, identity, { helloTimeout = HELLO_TIMEOUT_MS, blobs = false } = {}) {
+  constructor(store, identity, { helloTimeout = HELLO_TIMEOUT_MS, blobs = false, helloExtras = () => ({}) } = {}) {
     super();
     this.#store = store;
     this.#identity = identity;
     this.#helloTimeout = helloTimeout;
     this.#blobs = blobs;
+    this.#helloExtras = helloExtras;
     this.#unsubscribe = store.on('message', (entry, { local }) => {
       if (local) this.#forward([entry.msg], null);
     });
@@ -184,6 +191,7 @@ export class Swarm extends Emitter {
     record.helloTimer = setTimeout(() => record.remote || conn.close(), this.#helloTimeout);
     this.emit('conn', conn);
     this.#send(record, {
+      ...this.#helloExtras(),
       t: 'hello',
       v: PROTOCOL_VERSION,
       author: this.#identity.author,
@@ -291,6 +299,7 @@ export class Swarm extends Emitter {
     record.blobs = frame.blobs === true;
     this.#learn(record, have);
     this.emit('peers');
+    this.emit('hello', remote, frame);
     this.#sendMissingFor(record, have, record.all);
   }
 

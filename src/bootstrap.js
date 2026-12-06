@@ -4,7 +4,8 @@
 //
 // URL parameters:
 //   ?profile=<name>    separate identity and database (e.g. one per tab for testing)
-//   ?trackers=<urls>   comma-separated ws(s):// tracker URLs instead of the defaults
+//   ?trackers=<urls>   comma-separated ws(s):// tracker URLs instead of the kept
+//                      list (TrackerBook): exactly these, nothing learned or shared
 
 import { isSupported } from './core/crypto.js';
 import { IdbBackend } from './core/idb-backend.js';
@@ -17,7 +18,7 @@ import { Network } from './net/network.js';
 import { Rooms } from './net/rooms.js';
 import { BlobExchange } from './net/blob-exchange.js';
 import { Media } from './net/media.js';
-import { DEFAULT_TRACKERS } from './net/tracker-signaling.js';
+import { TrackerBook } from './net/tracker-book.js';
 import { createDeviceService } from './net/pairing.js';
 
 const NAMESPACE = 'p2p-social/v1';
@@ -34,8 +35,9 @@ export class BootError extends Error {
   }
 }
 
+/** The ?trackers= override, or null to use the kept list. */
 function trackersFrom(param) {
-  if (!param) return DEFAULT_TRACKERS;
+  if (!param) return null;
   const urls = param.split(',').filter((url) => {
     try {
       return ['ws:', 'wss:'].includes(new URL(url).protocol);
@@ -43,7 +45,7 @@ function trackersFrom(param) {
       return false;
     }
   });
-  return urls.length ? urls : DEFAULT_TRACKERS;
+  return urls.length ? urls : null;
 }
 
 /**
@@ -110,12 +112,23 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
 
   const blobs = await new BlobStore(backend).open();
   const backups = await createBackupService({ backend, store, blobs, identity });
-  const swarm = new Swarm(store, identity, { blobs: true });
+  const fixedTrackers = trackersFrom(params.get('trackers'));
+  const trackerBook = fixedTrackers ? null : await new TrackerBook({ backend }).load();
+  const swarm = new Swarm(store, identity, {
+    blobs: true,
+    helloExtras: () => (trackerBook ? { trackers: trackerBook.shareable() } : {}),
+  });
   const exchange = new BlobExchange({ swarm, blobs }).start();
   const media = new Media({ store, blobs, exchange, me: identity.id, prefetch: settings.imagePrefetch, isMetered }).start();
   navigator.connection?.addEventListener?.('change', () => media.refresh());
 
-  const network = new Network({ swarm, namespace: NAMESPACE, trackers: trackersFrom(params.get('trackers')) });
+  const network = new Network({ swarm, namespace: NAMESPACE, trackers: fixedTrackers ?? trackerBook.active() });
+  if (trackerBook) {
+    network.on('tracker-health', (url, ok) => trackerBook.record(url, ok));
+    swarm.on('hello', (remote, frame) => trackerBook.learn(remote, frame.trackers));
+    trackerBook.on('change', () => network.setTrackers(trackerBook.active()));
+    trackerBook.start();
+  }
   const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
   const devices = createDeviceService({ backend, store, identity, network });
   if (settings.internet) network.enableInternet();
@@ -124,6 +137,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // us go at once. Left to the browser, the connections would linger at the
   // peers' end until WebRTC gives up on them (~15 s).
   window.addEventListener('pagehide', () => {
+    trackerBook?.stop(); // saves what it learned
     rooms.stop();
     network.stop();
     swarm.close();

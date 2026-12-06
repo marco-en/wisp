@@ -38,7 +38,7 @@ URL parameters:
 | Parameter | Effect |
 |-----------|--------|
 | `?profile=<name>` | Separate identity and database (1–32 letters, digits, `-`, `_`) |
-| `?trackers=<urls>` | Comma-separated `ws(s)://` tracker URLs instead of the public defaults |
+| `?trackers=<urls>` | Comma-separated `ws(s)://` tracker URLs instead of the kept list (nothing fetched, learned or shared) |
 
 To develop without touching public trackers, run a local one with `npm run tracker`
 and open `http://localhost:8080/?trackers=ws://127.0.0.1:8000`.
@@ -76,6 +76,7 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/net/peer.js](src/net/peer.js) | One WebRTC connection: negotiated data channel, non-trickle ICE, send queue with backpressure |
 | [src/net/swarm.js](src/net/swarm.js) | Gossip: `hello`/`want`/`msgs` frames, catch-up, live forwarding, gap repair, duplicate-connection resolution |
 | [src/net/tracker-signaling.js](src/net/tracker-signaling.js) | Discovery through WebTorrent trackers |
+| [src/net/tracker-book.js](src/net/tracker-book.js) | The tracker list each client keeps and saves: built-in, site `trackers.json`, a reserve learned from peers |
 | [src/net/local-signaling.js](src/net/local-signaling.js) | Discovery between tabs of one browser (BroadcastChannel) |
 | [src/net/manual-signaling.js](src/net/manual-signaling.js) | Invite codes: compressed session descriptions to copy/paste |
 | [src/net/network.js](src/net/network.js) | Wires discovery to the swarm; connection limit; global, per-author and pairing rooms, eviction; invite flow |
@@ -113,6 +114,8 @@ npm test               # Node unit tests
 npm run test:browser   # headless Chrome: IndexedDB, WebRTC, signaling, and an app scenario
                        # with two users on the built app (local mock tracker; add -- --screenshots <dir>)
 npm run test:live      # two Chrome instances meet through the real public trackers (needs internet)
+npm run check:trackers # offer/answer round trip through every listed tracker (needs internet;
+                       # -- --candidates also checks the community list)
 ```
 
 Both browser commands build the app into `dist/` first. Set `CHROME_PATH` if Chrome

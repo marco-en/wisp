@@ -320,3 +320,14 @@ test('evictOne closes the least useful connection, never the last holder of a pr
   assert.equal(useful.conn.closed, true, 'then the useful one, because the other is protected');
   assert.equal(me.swarm.evictOne({ protectedAuthors: [author.identity.id] }), false, 'the last holder stays');
 });
+
+test('hello carries extra fields, and accepted hellos are announced', async () => {
+  const a = await createNode({ helloExtras: () => ({ trackers: ['wss://a.example'], t: 'not-hello', v: 99 }) });
+  const b = await createNode();
+  const heard = [];
+  b.swarm.on('hello', (remote, frame) => heard.push({ remote, trackers: frame.trackers }));
+  link(a, b);
+  await until(() => heard.length === 1, { message: 'hello event' });
+  assert.deepEqual(heard[0], { remote: a.identity.author, trackers: ['wss://a.example'] });
+  assert.equal(b.swarm.peers()[0].remote, a.identity.author, 'extras cannot override the swarm’s own fields');
+});

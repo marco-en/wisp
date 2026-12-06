@@ -61,6 +61,34 @@ async function main() {
     }
     console.log(`✔ Post delivered via tracker-signaled WebRTC in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     console.log('Tracker status (bob):\n' + (await trackerStatus(bob)));
+
+    // Bob keeps his tracker list (DESIGN.md §5.1): saved, with the site's list,
+    // the trackers that answered him, and those Alice named in her hello.
+    try {
+      const saved = await bob.waitFor(
+        `(async () => {
+          const db = await new Promise((resolve, reject) => {
+            const r = indexedDB.open(${JSON.stringify(`p2p-social/live-b-${run}`)});
+            r.onsuccess = () => resolve(r.result);
+            r.onerror = () => reject(r.error);
+          });
+          const book = await new Promise((resolve) => {
+            const r = db.transaction('meta').objectStore('meta').get('trackers');
+            r.onsuccess = () => resolve(r.result);
+          });
+          db.close();
+          const entries = book?.entries ?? [];
+          const answered = entries.filter((e) => e.lastOk > 0).length;
+          const named = entries.filter((e) => e.reporters.length > 0).length;
+          return book?.siteFetchedAt > 0 && answered > 0 && named > 0 && { answered, named, known: entries.length };
+        })()`,
+        { timeout: 15_000, message: "bob's saved tracker list" },
+      );
+      console.log(`✔ Tracker list saved: ${saved.known} known, ${saved.answered} answered, ${saved.named} named by alice`);
+    } catch (err) {
+      console.error(`✘ ${err.message}`);
+      return false;
+    }
     await sleep(100);
     return true;
   } finally {

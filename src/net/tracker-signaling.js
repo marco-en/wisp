@@ -5,7 +5,10 @@
 // Trackers see IPs, SDPs and which topics we join, never content.
 //
 // Discovery interface: join(topic), leave(topic), stop(), status(),
-// events 'peer' (peer, topic) and 'status'.
+// events 'peer' (peer, topic) and 'status'. Also setTrackers(urls), to change
+// the trackers while running, and 'health' (url, ok): true when a tracker
+// answers its first announce on a connection, false when a connection attempt
+// fails or the tracker refuses us (TrackerBook keeps the score).
 //
 // Offers are expensive (one RTCPeerConnection and ICE gathering each), so a
 // room only makes them when its `demand` says it needs peers and the tracker
@@ -18,16 +21,23 @@
 import { Emitter } from '../core/emitter.js';
 import { randomId } from '../core/encoding.js';
 
+// The built-in floor of the tracker list. TrackerBook adds the site's
+// trackers.json and trackers learned from peers (DESIGN.md §5.1). Keep these
+// in public/trackers.json too, and check both with `npm run check:trackers`.
 export const DEFAULT_TRACKERS = [
-  'wss://tracker.webtorrent.dev',
   'wss://tracker.openwebtorrent.com',
-  'wss://tracker.files.fm:7073/announce',
+  'wss://tracker.webtorrent.dev',
+  'wss://open.ftorrent.com',
+  'wss://tracker.novage.com.ua',
 ];
 
 const DEFAULT_MIN_INTERVAL_MS = 30_000;
 const MAX_INTERVAL_MS = 120_000;
 const RECONNECT_BASE_MS = 2_000;
 const RECONNECT_MAX_MS = 60_000;
+// A tracker behind a firewall that drops packets can leave a socket
+// "connecting" for minutes; give up sooner, so it counts as down.
+const CONNECT_TIMEOUT_MS = 15_000;
 const MAX_TRACKER_MESSAGE_CHARS = 256 * 1024;
 const MAX_PENDING_OFFERS = 30;
 const REANNOUNCE_DELAY_MS = 250;
@@ -120,6 +130,23 @@ export class TrackerSignaling extends Emitter {
     });
   }
 
+  /**
+   * Change the trackers: connect to new ones (if any room is joined), and say
+   * 'stopped' to and disconnect from those no longer listed. Rooms and
+   * established peer connections are kept.
+   */
+  setTrackers(urls) {
+    if (this.#stopped) return;
+    const next = [...new Set(urls)];
+    const removed = this.#trackerUrls.filter((url) => !next.includes(url));
+    const added = next.filter((url) => !this.#trackerUrls.includes(url));
+    if (!removed.length && !added.length) return;
+    this.#trackerUrls = next;
+    for (const url of removed) this.#disconnect(url);
+    if (this.#rooms.size > 0) for (const url of added) this.#connect(url);
+    this.emit('status');
+  }
+
   async join(topic) {
     if (this.#stopped || this.#rooms.has(topic)) return;
     const room = { topic, infoHash: null, timers: new Map(), announced: new Set(), others: new Map(), lastOffers: new Map() };
@@ -159,7 +186,9 @@ export class TrackerSignaling extends Emitter {
     this.#stopped = true;
     for (const socket of this.#sockets.values()) {
       clearTimeout(socket.reconnectTimer);
-      socket.ws?.close();
+      const ws = socket.ws;
+      socket.ws = null; // closing on purpose: not the tracker's failure
+      ws?.close();
     }
     this.#sockets.clear();
     this.emit('status');
@@ -171,15 +200,26 @@ export class TrackerSignaling extends Emitter {
     const socket = this.#sockets.get(url) ?? { url, ws: null, state: 'connecting', error: null, retries: 0, interval: this.#minInterval, reconnectTimer: null };
     this.#sockets.set(url, socket);
     socket.state = 'connecting';
+    socket.answered = false; // whether this connection has answered an announce yet
     let ws;
     try {
       ws = new WebSocket(url);
     } catch (err) {
       socket.error = String(err?.message ?? err);
+      this.emit('health', url, false);
       return this.#scheduleReconnect(socket);
     }
     socket.ws = ws;
+    const connectTimer = setTimeout(() => {
+      if (socket.ws === ws && ws.readyState === 0) {
+        socket.error = 'connection timed out';
+        ws.onclose(); // handle it now: a socket still connecting may report its close late
+        ws.close();
+      }
+    }, CONNECT_TIMEOUT_MS);
     ws.onopen = () => {
+      clearTimeout(connectTimer);
+      if (socket.ws !== ws) return; // given up on, or no longer listed
       socket.state = 'open';
       socket.error = null;
       socket.retries = 0;
@@ -190,24 +230,49 @@ export class TrackerSignaling extends Emitter {
         if (room.infoHash) this.#announce(socket, room);
       }
     };
-    ws.onmessage = (event) => this.#onMessage(socket, event.data);
+    ws.onmessage = (event) => socket.ws === ws && this.#onMessage(socket, event.data);
     ws.onerror = () => {
       socket.error = 'connection error';
     };
     ws.onclose = () => {
+      clearTimeout(connectTimer);
       if (socket.ws !== ws) return;
       socket.ws = null;
       for (const room of this.#rooms.values()) clearTimeout(room.timers.get(url));
+      // A connection that never answered counts against the tracker; one that
+      // worked and later dropped doesn't (the reconnect will tell).
+      if (!socket.answered) this.emit('health', url, false);
       if (!this.#stopped) this.#scheduleReconnect(socket);
     };
     this.emit('status');
+  }
+
+  /** Leave a tracker that is no longer listed: say 'stopped' in every room, then close. */
+  #disconnect(url) {
+    const socket = this.#sockets.get(url);
+    for (const room of this.#rooms.values()) {
+      clearTimeout(room.timers.get(url));
+      room.timers.delete(url);
+      if (socket && room.infoHash && room.announced.has(url)) {
+        this.#send(socket, { action: 'announce', info_hash: room.infoHash, peer_id: this.peerId, numwant: 0, event: 'stopped' });
+      }
+      room.announced.delete(url);
+      room.others.delete(url);
+      room.lastOffers.delete(url);
+    }
+    if (!socket) return;
+    this.#sockets.delete(url);
+    clearTimeout(socket.reconnectTimer);
+    const ws = socket.ws;
+    socket.ws = null; // its onclose is now a no-op
+    ws?.close();
   }
 
   #scheduleReconnect(socket) {
     socket.state = 'closed';
     this.emit('status');
     const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** socket.retries++) * (0.75 + Math.random() / 2);
-    socket.reconnectTimer = setTimeout(() => !this.#stopped && this.#connect(socket.url), delay);
+    socket.reconnectTimer = setTimeout(() => !this.#stopped && this.#sockets.get(socket.url) === socket && this.#connect(socket.url), delay);
   }
 
   #send(socket, msg) {
@@ -287,6 +352,7 @@ export class TrackerSignaling extends Emitter {
     if (msg === null || typeof msg !== 'object') return;
     if (msg['failure reason']) {
       socket.error = String(msg['failure reason']).slice(0, 200);
+      if (!socket.answered) this.emit('health', socket.url, false);
       this.emit('status');
       return;
     }
@@ -300,6 +366,10 @@ export class TrackerSignaling extends Emitter {
       // The reply to our announce. complete + incomplete counts us too; a
       // tracker that sends no counts is treated as "maybe someone is there".
       const total = (msg.complete ?? NaN) + (msg.incomplete ?? NaN);
+      if (!socket.answered) {
+        socket.answered = true;
+        this.emit('health', socket.url, true);
+      }
       this.#onRoomSize(socket, room, Number.isFinite(total) ? Math.max(0, total - 1) : Infinity);
       return;
     }
