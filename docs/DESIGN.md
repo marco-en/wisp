@@ -1,6 +1,6 @@
 # Wisp — Design
 
-Status: draft · Last updated: 2026-12-03
+Status: draft · Last updated: 2026-12-07
 
 A serverless social network that runs entirely in the browser. Peers connect over
 WebRTC, store data in IndexedDB, and sign (and where needed, encrypt) everything
@@ -260,9 +260,10 @@ Modelled on Secure Scuttlebutt.
 | Type      | Body |
 |-----------|------|
 | `profile` | `{ name, bio?, enc }` — `enc` is the X25519 public key |
-| `post`    | `{ text?, images?, sensitive? }`: text, 1–4 images (§4.1), or both (later: `reply`, `root`) |
+| `post`    | `{ text?, images?, sensitive?, reply?, quote? }`: text, 1–4 images (§4.1), or both; `reply` makes it a reply, `quote` a quote rewisp (§4.3) |
 | `follow`  | `{ target, following: bool }` |
 | `like`    | `{ target, value: bool }` |
+| `rewisp`  | `{ target, value: bool }` — passing someone's post on unchanged (§4.3) |
 | `dm`      | encrypted envelope (§7) |
 | `device`  | `{ key, name, active, proof \| upTo }`: a device of this identity (§3.2) |
 
@@ -274,10 +275,11 @@ Exact field set, types and lengths per type; size ≤ 16 KB; valid signature;
 `seq` = last + 1 and `prev` = last id. Anything else is dropped.
 
 Because the field set is exact, a client that doesn't know a new field rejects
-the message, and every later message of that log then looks like a gap to it.
-New fields therefore ship in two releases: first every client accepts them, then
+the message, and every later message of that log then looks like a gap to it. An
+unknown *type* is rejected in the same way, for the same cost. New fields and new
+types therefore ship in two releases: first every client accepts them, then
 clients start writing them. Image posts follow this rule: release 1 accepts and
-shows them, release 2 adds the composer.
+shows them, release 2 adds the composer. Replies and rewisps (§4.3) follow it too.
 
 ### 4.1 Images in posts
 
@@ -322,6 +324,182 @@ posted; the original file never leaves the device.
 - The composer shows how much your own images take ("Your images: 12.4 MB · this post adds 0.6 MB"), so posting stays a choice. Own images are never evicted from the cache (§9).
 - Before publishing: if the signed post would exceed 16 KB (long text plus long descriptions), it is refused with a message; otherwise the blobs are stored first, then the post is published, so peers that see it can fetch the images at once.
 - Text, the Sensitive choice and the prepared images survive moving between sections, not a reload.
+
+### 4.3 Replies, rewisps and quotes
+
+*Designed here, not built yet. Ships in two releases like images (§4): release 1 accepts,
+stores and shows them, release 2 adds the buttons.*
+
+A **reply** is a post with a parent. A **rewisp** passes someone's post on to your
+followers unchanged (a retweet). A **quote rewisp** is a post of your own that carries
+someone else's post with it.
+
+| What | Message | Body |
+|------|---------|------|
+| Reply | `post` with `reply` | `{ text?, images?, sensitive?, reply: { parent, root } }` |
+| Rewisp | `rewisp` | `{ target, value: boolean }` |
+| Quote rewisp | `post` with `quote` | `{ text?, images?, sensitive?, quote }` |
+
+`parent`, `root`, `target` and `quote` are **refs**: `{ id, author }`, a message id (§4)
+plus the log it lives in.
+
+**Why a ref names the author.** A message id is a hash, and nothing in this system
+resolves one: rooms are keyed by author (§6), gossip asks for logs by author (§7), and a
+log only validates in order. The `author` field is what makes the other end *findable* —
+it names the room to join and the log to want — so replies and rewisps need no new lookup
+mechanism, no DHT and no index to be served by anyone. It costs 55 bytes per ref.
+`like` keeps its bare message id: a like is only ever shown on a post the client already
+holds, so it never has to find anything. A reply, a rewisp and a quote all do.
+
+**Why replies are posts and not a type of their own.** A new type costs a release exactly
+like a new field, and `post` already carries everything a reply needs: text, 1–4 images,
+alt text, the sensitive flag, the 16 KB limit. Reusing it means the image index, blob
+transfer, prefetching, backups, likes and the feed work unchanged, and a reply is itself
+something that can be replied to, liked, rewisped and quoted. A rewisp, by contrast, has
+no content of its own and needs to be undone, so it is a type with a boolean, like
+`follow` and `like`.
+
+**What validation checks.**
+
+```
+ref     { id, author }               exactly two keys: a message id and an author id
+reply   { parent: ref, root: ref }   exactly two keys; parent === root for a direct reply
+quote   ref
+rewisp  { target: ref, value: bool } exactly two keys
+```
+
+`reply` and `quote` may both be present (a reply that quotes). A post still needs text or
+images, so a quote with neither is impossible — that is what a rewisp is for. A reply
+costs 242 bytes of the 16 KB message budget and a quote 116, which the composer's exact
+size check (§4.2) already accounts for; a maximal image post plus reply refs is refused
+with the message that asks for shorter text.
+
+**What validation cannot check.** Nothing about the other end. The referenced message may
+be in a log this device will never hold, and a ref to a message that was never written is
+indistinguishable from one that hasn't arrived. Refusing a reply whose parent is missing
+would also be fatal rather than safe: the store needs `seq` contiguous (§4), so a refused
+message stalls the rest of its author's log for good. Refs are therefore structural only,
+and every reader has to cope with a dangling one. The upside of self-authenticating data
+holds: when the target does arrive, its hash proves it is the post that was replied to or
+passed on, so nobody can swap it.
+
+**Rules.**
+
+- **Latest wins per person** for a rewisp, across all of an identity's logs, by time, like
+  follows and likes (§3.2): `rewisp` joins `follow` and `like` in `byTime`. The count is
+  the number of distinct *people* whose latest value is `true`. Rewisping your own post is
+  allowed.
+- **The target is always the original.** The reply, like and rewisp buttons on a rewisp
+  card act on the post it carries, never on the `rewisp` message, so counts aggregate on
+  one id. A `rewisp` whose target turns out to be a `rewisp` or any other non-post message
+  is ignored once that message is held; while the target is missing, nothing is assumed.
+- **A quote never renders its own quote.** One level only, so a chain of quotes can't
+  make one card fetch a tree of posts.
+- **Thread grouping prefers what it can verify.** Replies are grouped by `reply.root`, but
+  once the parent is held the parent's own root wins: a reply that claims a false root is
+  moved to the thread it really belongs to as soon as the chain arrives. A reply whose
+  parent is not held stays under its claimed root, marked as such.
+- **Blocked authors** (§7.1): their replies and rewisps are refused, a rewisp pointing at
+  one of their posts is hidden, and their posts are never fetched for someone else's
+  rewisp.
+
+**Finding the other end.** A ref turns into a fetch through the machinery that already
+exists: the referenced author goes into the wanted set (`setWanted`, §6), which puts it in
+every `hello` with seq 0, and their room is joined so peers who hold that log can be
+found. This is bounded on purpose, because following a stranger's ref means pulling their
+whole log:
+
+- Refs are followed only from posts by **you or the people you follow**, and from the post
+  or thread **on screen**. A stranger's rewisp in the Everyone feed resolves only if the
+  target happens to arrive.
+- Referenced authors are **on-demand rooms** with the same 10-minute linger as a viewed
+  profile, newest reference first, and at most 8 of the 24-room budget (§6), so they
+  cannot crowd out the people you follow.
+- A rewisp whose target is still missing shows as a placeholder while it is being looked
+  for, and drops out of the feed once the search is given up. It comes back if the post
+  arrives later.
+
+**Threads are spread over many logs, and that is the hard part.** A thread lives in the
+log of every person who replied, and a log is only valid from seq 1: to show one reply by
+a stranger a device needs that stranger's log up to that message. v1 replicates openly
+(`hello.all: true`, §7), so in practice the replies arrive with everything else, and
+being in the root author's room connects a reader to the peers most likely to hold them.
+That is enough to ship, and it is why no new frame is needed now. What it is not is
+complete: no client can know it holds every reply, so counts are local and the interface
+says so ("3 replies here"). Two extensions are planned for when the social-distance set
+(§7.1) replaces open replication:
+
+- **Thread rooms**: `info_hash = SHA-1("p2p-social/v1/thread/" + rootId)[0..20]`, joined by
+  the root's author (who always wants replies to their own posts), by everyone who replied,
+  and by a reader while the thread is open. Same privacy trade-off as author rooms (§6) and
+  the same off switch: joining one tells trackers your IP is interested in that post.
+- **A `threads { roots }` frame**, answered with the logs of the authors that replied to
+  those roots, newest reply first, capped per answer — "send me the repliers", expressed in
+  the existing `msgs` machinery, which is what partial replication would otherwise need a
+  per-message exception for.
+
+**Images.** Two additions to the policy of §7.2:
+
+- Images of posts **you rewisped or quoted** are kept for good, like your own. Your
+  followers see that post because of you, so your device has to be able to serve its bytes
+  when the author is offline. (A restore from backup re-fetches them from peers: a backup
+  holds your own images only, §3.1.)
+- Display versions of rewisped and quoted posts in the home feed are prefetched with the
+  posts around them, newest first, under the same metered-connection rules. A quote card
+  shows the quoted post's first image; the thread page shows them all.
+
+**Views.** `src/core/views.js` gains, all per person (§3.2) and all local:
+
+- `repliesTo(id)` — direct replies, oldest first; `replyCountOf(id)`, `threadCountOf(root)`.
+- `parentOf(entry)`, `ancestorsOf(entry)` (as far as the chain is held) and
+  `threadRootOf(entry)` (verified where possible, claimed otherwise) — not to be confused
+  with `personOf`, the root *log* of §3.2.
+- `rewisps: Map(targetId -> Set(person))`, `rewispsOf(id)`, `rewispsBy(person)`.
+- `postsBy` narrows to top-level posts and `repliesBy` is separate, so the post count stays
+  a post count ("12 posts · 30 replies"). The composer's "Your images" total keeps counting
+  every post of yours, replies included: it is about bytes on the device, not about the
+  feed.
+- `homeFeed()` stops returning bare entries and returns items instead:
+  `{ kind: 'post' | 'rewisp', entry, target?, rewispedBy: [person] }`. One item per post,
+  so a post rewisped by three people you follow is one card ("Alice and 2 others
+  rewisped"), and a post you already have from its author gains the rewisp line rather
+  than a second card. Its place in the feed is the newest of the events that put it there,
+  which is what a rewisp is for: it brings an older post back up. The feed holds top-level
+  posts and quotes by you and the people you follow, their rewisps, and their replies **to
+  you or to someone you follow** — a reply to a stranger is half a conversation, so it
+  stays out of the home feed and shows on the person's page.
+
+**The interface.**
+
+- The post card gets a reply button and a rewisp button beside the like button, each with
+  its count. The rewisp button toggles; a menu on it offers Quote, which opens the composer
+  with the post attached as a quote card.
+- A rewisp in the feed is the original card under a line "↻ Alice rewisped".
+- **Thread page** `#/p/<author>/<id>`: the ancestors as far as they are held (a missing one
+  is a "not here yet" row with the searching dot, as a profile has today), the post, the
+  reply composer, then the replies oldest first, 20 at a time. Two levels are indented;
+  deeper replies are flat with a "Replying to …" line, so a long thread can't walk off the
+  right edge of a phone.
+- A reply shows "Replying to <name or short id>" above its text, from the ref's author
+  alone — no need to hold the parent to name it.
+- The composer in reply mode is the same component, with the parent shown above it and its
+  draft kept per parent (`draft:reply:<id>`); from the feed it opens as a dialog.
+- A person's page lists their posts and rewisps newest first, with a Replies toggle.
+  Everyone lists posts, replies included, and adds no entries for rewisps: the post is
+  already in the list.
+- Browser tests find `.reply`, `.rewisp`, `.quote`, `.thread` and `.reply-count`.
+
+**Rollout.** Release 1: the validators accept `post.reply`, `post.quote` and the `rewisp`
+type; views index them; the UI renders threads, rewisp lines, quote cards and placeholders;
+rooms follow refs. Release 2 adds the reply, rewisp and quote buttons. A client older than
+release 1 rejects these messages and so stops following that log, which is why nothing may
+be written before release 1 is out — the same discipline images followed.
+
+**Tests.** Node: refs and bodies accepted and refused; a reply ingested before its parent;
+a reply with a false root regrouped when the parent arrives; rewisp latest-wins across a
+person's device logs; home-feed dedupe of one post rewisped by several people. Browser and
+e2e: a reply travelling between two users, a rewisp whose target is found by joining the
+author's room, and the placeholder state while it isn't.
 
 ## 5. Discovery and signaling
 
@@ -393,7 +571,8 @@ parameters marked *as built* where they differ from or refine the original plan.
    1. own room;
    2. the profile on screen, so opening someone's profile always looks for them;
    3. followed authors, most recently active first (activity = their newest message we hold, or when we followed them, whichever is later; interaction signals such as likes and DMs come later);
-   4. **on-demand rooms**: profiles viewed in the last 10 minutes.
+   4. **referenced authors** *(planned with §4.3)*: authors of posts that you or the people you follow replied to, rewisped or quoted, newest reference first, at most 8 of the budget so they cannot crowd out follows;
+   5. **on-demand rooms**: profiles viewed in the last 10 minutes.
 
    Authors past the budget still replicate through gossip from peers met elsewhere.
 3. **Connection budget.** Connections belong to peers, not rooms. Limit: **≤ 30 live connections** in total, with a target of **2 per author room** and **8 for the global room** *(as built)*.
@@ -458,6 +637,7 @@ Images are pulled on demand, never pushed with gossip (`src/net/blob-exchange.js
 - Sources: peers holding the author's log first, then the most useful. At most 2 blobs in flight per peer and 6 in total; 15 s without a chunk moves on to the next peer. A blob nobody connected has stays wanted and is retried when peers connect.
 - When: display versions load when a post comes within 800 px of the screen (so a hidden tab loads none); zoom versions when the viewer zooms in. Display versions of followed authors' posts (and your own) are prefetched in the background, newest first, except sensitive posts, and except on metered connections (Save-Data or mobile data, as Chromium reports it) under the default setting. Network → Images: Always / Not on mobile data / Never.
 - Not relayed: if no connected peer has a blob, it waits for one that does.
+- Posts you rewisped or quoted count as your own for keeping and prefetching (§4.3), so your followers can get their images from you.
 
 ### 7.1 Replication set ("social distance")
 
@@ -483,7 +663,7 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
 - Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup).
-- **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good; the rest are a cache of 100 MB, least recently used out first.
+- **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good (with §4.3, those of posts you rewisped or quoted too); the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
 - **Web Locks**: a profile can be open in one tab only, so two tabs never write the same log (which would fork it).
@@ -502,10 +682,16 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 | Trackers / observers | See IPs, connection metadata and room membership (interest in authors), never content; private-follow option |
 | Device theft | Keys as safe as the browser profile; backup is password-protected; a linked device can be removed from the main device (§3.2) |
 | Claiming someone else's device (and its posts) | A `device` link needs the device key's signature over the root id (§3.2) |
+| Replies and rewisps pulling strangers' whole logs onto your device | Refs are followed only from your own posts, those of people you follow, and what is on screen; referenced rooms are on-demand and capped at 8 of the budget; blocked authors are never fetched; every log is still validated and size-capped (§4.3) |
+| Thread hijacking: a reply claiming a popular post as its root | Grouping prefers the root of the parent once the parent is held, which moves the reply to its real thread (§4.3) |
+| A ref to a message nobody ever wrote | Indistinguishable from one not yet arrived; the placeholder says so and the search is given up, so a forged ref costs one lookup, not a growing queue |
 | Joining a pairing room | Frames are encrypted and authenticated with a key derived from the 100-bit one-time code; without the code nothing can be read or sent (§3.2) |
 
 **Known limits**
 - Deletes are best effort.
+- Reply and rewisp counts are local: a thread is spread over the repliers' logs, so no client can know it holds all of it (§4.3). The interface says "replies here" rather than claiming a total.
+- A reply by someone whose log this device doesn't hold is invisible until it arrives; under v1's open replication most do, which is a reason to keep it a while longer.
+- A rewisp or quote of a post nobody online holds stays a placeholder.
 - Devices are added and removed only on the main device; if it is lost without a backup, so is the ability to change them (§3.2).
 - Restoring a backup older than the log can fork it if the person posts before the newer messages arrive from peers (§3.1).
 - No forward secrecy for DMs (Double Ratchet later).
@@ -545,10 +731,13 @@ Milestones:
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
 8. Multi-device: device logs, pairing by code, removal (done, §3.2).
-9. Later: groups, PWA/offline.
+9. Threads: replies, rewisps and quote rewisps (§4.3), in two releases; thread rooms and the `threads` frame with social-distance replication.
+10. Later: notifications ("replies to you"), groups, PWA/offline.
 
 ## 13. Open decisions
 
 - **Stack**: decided for the UI: React + Material UI, built with Vite (`src/ui`). The core and networking (`src/core`, `src/net`) stay plain ES modules with no dependencies, loaded directly by Node and browser tests. Still open: TypeScript, and libraries for the lower layers (Trystero, Dexie, `@noble/curves`).
 - **Network scope**: one global network vs named communities (`?net=<name>`, which would prefix every topic).
 - **Defaults for privacy**: per-author rooms on by default (recommended), or opt-in.
+- **Replies in the home feed** (§4.3): the plan keeps out replies to people you don't follow (half a conversation). Mastodon shows them all, Twitter hides them; worth revisiting once there is enough traffic to judge.
+- **Thread rooms** (§4.3): whether they ship with social-distance replication or earlier, and whether they follow the author-rooms switch or get one of their own.
