@@ -42,13 +42,13 @@ const ENVELOPE_BYTES = 400; // author, seq, prev, ts, type and signature around 
 const megabytes = (bytes) =>
   bytes < 1024 * 1024 ? `${bytes && Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
-/** Bytes of every image version in your own posts. */
+/** Bytes of every image version in your own posts, replies included: this is about the device, not the feed. */
 function useOwnImageBytes() {
   const me = useMe();
   const views = useViews();
   return useMemo(() => {
     let total = 0;
-    for (const entry of views.postsBy(me)) {
+    for (const entry of [...views.postsBy(me), ...views.repliesBy(me)]) {
       for (const image of imagesOf(entry.msg)) total += image.bytes + (image.zoom?.bytes ?? 0);
     }
     return total;

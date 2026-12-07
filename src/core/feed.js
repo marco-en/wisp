@@ -43,6 +43,16 @@ const isText = (v, max) => typeof v === 'string' && v.length <= max && v.trim().
 export const isAuthorId = (v) => isB64url(v, PUBLIC_KEY_LENGTH);
 export const isMessageId = (v) => isB64url(v, HASH_LENGTH);
 
+// A reference to another message (DESIGN.md §4.3): its id, plus the log it
+// lives in. A message id resolves to nothing on its own — rooms and gossip are
+// keyed by author — so the author is what makes the other end findable.
+const isRef = (r) => hasExactKeys(r, ['id', 'author']) && isMessageId(r.id) && isAuthorId(r.author);
+
+// What a reply points at: the message it answers and the first post of the
+// thread (the same ref for a direct reply to a top-level post). Neither can be
+// checked against anything: this device may never hold either message.
+const isReplyRefs = (r) => hasExactKeys(r, ['parent', 'root']) && isRef(r.parent) && isRef(r.root);
+
 // AES-GCM nonce: 12 bytes -> 16 chars. Wrapped content key: 32 + 16 tag bytes -> 64 chars.
 const isSealedBox = (b) =>
   hasExactKeys(b, ['iv', 'ct', 'keys']) &&
@@ -89,12 +99,17 @@ const isImageList = (list) =>
 
 // text and images are each optional, but a post has at least one of them.
 // sensitive is only ever `true` (absent otherwise), so a post has one signed form.
+// `reply` makes the post a reply and `quote` a quote rewisp (DESIGN.md §4.3);
+// both may be present. A post with a quote and nothing of its own is therefore
+// impossible: that is what a `rewisp` is for.
 const isPostBody = (b) =>
-  hasExactKeys(b, [], ['text', 'images', 'sensitive']) &&
+  hasExactKeys(b, [], ['text', 'images', 'sensitive', 'reply', 'quote']) &&
   (b.text !== undefined || b.images !== undefined) &&
   (b.text === undefined || isText(b.text, LIMITS.postLength)) &&
   (b.images === undefined || isImageList(b.images)) &&
-  (b.sensitive === undefined || (b.sensitive === true && b.images !== undefined));
+  (b.sensitive === undefined || (b.sensitive === true && b.images !== undefined)) &&
+  (b.reply === undefined || isReplyRefs(b.reply)) &&
+  (b.quote === undefined || isRef(b.quote));
 
 // A device log linked to this (root) log, or one it no longer counts beyond
 // `upTo` (DESIGN.md §3.2). Linking carries `proof`, the device key's signature
@@ -115,6 +130,10 @@ const BODY_VALIDATORS = {
   post: isPostBody,
   follow: (b) => hasExactKeys(b, ['target', 'following']) && isAuthorId(b.target) && typeof b.following === 'boolean',
   like: (b) => hasExactKeys(b, ['target', 'value']) && isMessageId(b.target) && typeof b.value === 'boolean',
+  // Passing a post on unchanged (DESIGN.md §4.3). Unlike a like, which is only
+  // ever shown on a post the client already holds, a rewisp has to be able to
+  // fetch its target, so it carries a ref and not a bare message id.
+  rewisp: (b) => hasExactKeys(b, ['target', 'value']) && isRef(b.target) && typeof b.value === 'boolean',
   dm: isSealedBox,
   device: isDeviceBody,
 };

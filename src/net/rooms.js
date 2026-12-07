@@ -6,7 +6,12 @@
 //   2. the profile being viewed right now;
 //   3. followed authors, most recently active first (activity = their latest
 //      message we hold, or when we followed them, whichever is later);
-//   4. profiles viewed in the last few minutes ("on-demand" rooms).
+//   4. authors whose posts we or the people we follow pointed at — a reply's
+//      parent, a quoted or rewisped post (DESIGN.md §4.3) — newest reference
+//      first, and those a page is showing a placeholder for before the rest.
+//      Capped well below the budget, because following a stranger's reference
+//      means pulling their whole log;
+//   5. profiles viewed in the last few minutes ("on-demand" rooms).
 // Authors past the budget still replicate through gossip from peers met
 // elsewhere. A room that falls out of the set is left after a grace period, so
 // quick unfollow/refollow or back-and-forth navigation doesn't churn.
@@ -18,10 +23,12 @@
 
 import { Emitter } from '../core/emitter.js';
 import { isAuthorId } from '../core/feed.js';
+import { refsOf } from '../core/refs.js';
 import { linkDevices } from '../core/devices.js';
 import { followsOf } from '../core/views.js';
 
 export const DEFAULT_ROOM_BUDGET = 24;
+export const DEFAULT_REFERENCED_LIMIT = 8;
 const DEFAULT_GRACE_MS = 2 * 60_000;
 const DEFAULT_LINGER_MS = 10 * 60_000;
 const UPDATE_DELAY_MS = 100;
@@ -34,12 +41,15 @@ export class Rooms extends Emitter {
   #store;
   #me;
   #budget;
+  #referencedLimit;
   #grace;
   #linger;
   #enabled;
   #viewing = null; // author whose profile is open
+  #shown = new Set(); // logs of referenced posts a page is waiting for
+  #refs = null; // { size, authors }: the reference scan, while the store hasn't grown
   #recent = new Map(); // author -> time their on-demand room expires
-  #desired = new Map(); // author -> reason ('own' | 'viewing' | 'follow' | 'recent')
+  #desired = new Map(); // author -> reason ('own' | 'viewing' | 'follow' | 'ref' | 'recent')
   #leaving = new Map(); // author -> timeout: out of the set, leaving after the grace period
   #timer = null;
   #expiryTimer = null;
@@ -52,6 +62,7 @@ export class Rooms extends Emitter {
    * @param {Store}   options.store
    * @param {string}  options.me            our author id
    * @param {number}  [options.budget]      most rooms at once
+   * @param {number}  [options.referenced]  most referenced authors (§4.3) of that budget
    * @param {number}  [options.grace]       ms before leaving a room that is no longer wanted
    * @param {number}  [options.linger]      ms an on-demand room stays after leaving the profile
    * @param {boolean} [options.enabled]     false: join no rooms (privacy setting)
@@ -62,6 +73,7 @@ export class Rooms extends Emitter {
     store,
     me,
     budget = DEFAULT_ROOM_BUDGET,
+    referenced = DEFAULT_REFERENCED_LIMIT,
     grace = DEFAULT_GRACE_MS,
     linger = DEFAULT_LINGER_MS,
     enabled = true,
@@ -72,6 +84,7 @@ export class Rooms extends Emitter {
     this.#store = store;
     this.#me = me;
     this.#budget = budget;
+    this.#referencedLimit = referenced;
     this.#grace = grace;
     this.#linger = linger;
     this.#enabled = enabled;
@@ -118,7 +131,19 @@ export class Rooms extends Emitter {
     this.update();
   }
 
-  /** Why we are in `author`'s room: 'own' | 'viewing' | 'follow' | 'recent', 'leaving', or null. */
+  /**
+   * The logs of referenced posts a page is showing a placeholder for (§4.3):
+   * a rewisped or quoted post, a reply's parent. They are wanted from peers
+   * and, within the referenced limit, get a room while they are on screen.
+   */
+  show(authors) {
+    const next = new Set([...authors].filter((author) => isAuthorId(author) && author !== this.#me));
+    if (next.size === this.#shown.size && [...next].every((author) => this.#shown.has(author))) return;
+    this.#shown = next;
+    this.update();
+  }
+
+  /** Why we are in `author`'s room: 'own' | 'viewing' | 'follow' | 'ref' | 'recent', 'leaving', or null. */
   reason(author) {
     return this.#desired.get(author) ?? (this.#leaving.has(author) ? 'leaving' : null);
   }
@@ -137,10 +162,14 @@ export class Rooms extends Emitter {
       return latest ? this.#store.get(latest.id)?.msg.ts ?? 0 : 0;
     };
     const activity = (author) => Math.max(follows.get(author) ?? 0, ...links.logsOf(author).map(lastTs));
+    const referenced = this.#referenced(follows, links);
     const people = new Set([this.#me, ...follows.keys()]);
     if (this.#viewing) people.add(this.#viewing);
     for (const author of this.#recent.keys()) people.add(author);
     const wanted = new Set([...people].flatMap((person) => links.logsOf(person)));
+    // Referenced logs are asked for by id: a ref names the log, which may be a
+    // device log whose person we don't know yet.
+    for (const author of [...this.#shown, ...referenced]) wanted.add(author);
 
     const desired = new Map();
     if (this.#enabled) {
@@ -148,6 +177,7 @@ export class Rooms extends Emitter {
       add(this.#me, 'own');
       if (this.#viewing) add(this.#viewing, 'viewing');
       for (const author of [...follows.keys()].sort((a, b) => activity(b) - activity(a))) add(author, 'follow');
+      for (const author of referenced.slice(0, this.#referencedLimit)) add(author, 'ref');
       for (const author of [...this.#recent.keys()].sort((a, b) => this.#recent.get(b) - this.#recent.get(a))) add(author, 'recent');
     }
 
@@ -172,6 +202,46 @@ export class Rooms extends Emitter {
       this.#expiryTimer = setTimeout(() => this.update(), Math.max(0, next - now) + 10);
     }
     if (changed) this.emit('change');
+  }
+
+  /**
+   * Logs pointed at by us or by the people we follow that this device doesn't
+   * hold the message of (DESIGN.md §4.3): what a page is waiting for first,
+   * then the newest reference. Authors we follow are left out, since they have
+   * a room of their own already.
+   */
+  #referenced(follows, links) {
+    const order = [];
+    for (const author of [...this.#shown, ...this.#scan(follows, links)]) {
+      const person = links.rootOf(author);
+      if (person !== this.#me && !follows.has(person) && !order.includes(person)) order.push(person);
+    }
+    return order;
+  }
+
+  /**
+   * The scan behind #referenced: every reference in our logs and those of the
+   * people we follow, newest first. Memoized while the store hasn't grown (it
+   * only ever grows), so a batch of incoming messages costs one pass. A follow
+   * or a device link is itself a message, so a changed set of logs invalidates
+   * it too.
+   */
+  #scan(follows, links) {
+    if (this.#refs?.size === this.#store.size) return this.#refs.authors;
+    const newest = new Map(); // log -> ts of the newest message of ours pointing at it
+    for (const person of [this.#me, ...follows.keys()]) {
+      for (const log of links.logsOf(person)) {
+        for (const entry of this.#store.entries(log)) {
+          for (const ref of refsOf(entry.msg)) {
+            if (this.#store.get(ref.id)) continue; // the message itself is already here
+            newest.set(ref.author, Math.max(newest.get(ref.author) ?? 0, entry.msg.ts));
+          }
+        }
+      }
+    }
+    const authors = [...newest].sort((a, b) => b[1] - a[1]).map(([author]) => author);
+    this.#refs = { size: this.#store.size, authors };
+    return authors;
   }
 
   #schedule() {

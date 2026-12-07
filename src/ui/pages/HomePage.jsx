@@ -3,7 +3,7 @@
 import Stack from '@mui/material/Stack';
 import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
-import { PostList } from '../components/posts.jsx';
+import { FeedList } from '../components/posts.jsx';
 import { Composer } from '../components/Composer.jsx';
 import { ProfileForm } from '../components/ProfileForm.jsx';
 
@@ -13,9 +13,9 @@ export function HomePage() {
   return (
     <Stack spacing={1.5}>
       {views.profiles.has(me) ? <Composer /> : <ProfileForm welcome />}
-      <PostList
-        entries={views.homeFeed()}
-        emptyText="Your home feed shows your posts and the people you follow. Find people under Everyone or People."
+      <FeedList
+        items={views.homeFeed()}
+        emptyText="Your home feed shows your posts and the people you follow, and what they pass on. Find people under Everyone or People."
       />
     </Stack>
   );

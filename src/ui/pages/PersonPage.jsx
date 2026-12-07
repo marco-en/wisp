@@ -1,11 +1,15 @@
-// #/u/<id>: someone's profile and posts. While it is open, their author room
-// is joined so the page can fill in from anyone who has their posts.
+// #/u/<id>: someone's profile, their posts and what they passed on. While it
+// is open, their author room is joined so the page can fill in from anyone who
+// has their posts. Their replies are behind the second tab: on their own they
+// read as half a conversation.
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Stack from '@mui/material/Stack';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
 import { useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
@@ -14,14 +18,16 @@ import { plural } from '../lib/format.js';
 import { IdLine, StatusDot } from '../components/common.jsx';
 import { UserAvatar } from '../components/UserAvatar.jsx';
 import { DisplayName, FollowButton } from '../components/people.jsx';
-import { PostList } from '../components/posts.jsx';
+import { FeedList, PostList, repliesLabel } from '../components/posts.jsx';
 
 export function PersonPage({ author }) {
   const { store, rooms } = useServices();
   const views = useViews();
+  const [tab, setTab] = useState('posts');
   const name = views.nameOf(author);
   const bio = views.profiles.get(author)?.bio;
-  const posts = views.postsBy(author);
+  const feed = views.personFeed(author);
+  const replies = views.repliesBy(author);
 
   useEffect(() => {
     rooms?.view(author);
@@ -48,13 +54,22 @@ export function PersonPage({ author }) {
             </Typography>
           )}
           <Typography variant="body2" color="text.secondary" className="meta" sx={{ mt: 1 }}>
-            {plural(posts.length, 'post')} · {plural(views.followersOf(author).size, 'follower')} · {views.followingOf(author).size}{' '}
-            following
+            {plural(views.postCountOf(author), 'post')}
+            {views.replyCountBy(author) > 0 && ` · ${repliesLabel(views.replyCountBy(author))}`} ·{' '}
+            {plural(views.followersOf(author).size, 'follower')} · {views.followingOf(author).size} following
           </Typography>
           {!store.latest(author) && <NotReachedYet author={author} />}
         </CardContent>
       </Card>
-      <PostList entries={posts} emptyText="No posts yet." />
+      <Tabs value={tab} onChange={(_event, next) => setTab(next)} className="person-tabs" sx={{ minHeight: 0 }}>
+        <Tab value="posts" label="Posts" className="tab-posts" />
+        <Tab value="replies" label="Replies" className="tab-replies" />
+      </Tabs>
+      {tab === 'posts' ? (
+        <FeedList items={feed} emptyText="No posts yet." />
+      ) : (
+        <PostList entries={replies} emptyText="No replies yet." />
+      )}
     </Stack>
   );
 }

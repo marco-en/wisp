@@ -111,6 +111,75 @@ test('disabling leaves every room at once; enabling joins them again', async () 
   rooms.stop();
 });
 
+// ------------------------------------------------------------ referenced posts (DESIGN.md §4.3)
+
+const rewisp = (node, target, ts) => node.store.publish(node.identity, 'rewisp', { target, value: true }, ts ? { ts } : undefined);
+const messageId = (c) => c.repeat(43);
+
+test('the authors of posts we or our follows pointed at get a room, newest reference first', async () => {
+  const { node, network, rooms, me } = await setup({ referenced: 2 });
+  const [stranger, quoted, old] = await ids(3);
+  const now = Date.now();
+  await rewisp(node, { id: messageId('a'), author: stranger }, now - 1000);
+  await node.store.publish(node.identity, 'post', { text: 'look', quote: { id: messageId('b'), author: quoted } }, { ts: now });
+  await rewisp(node, { id: messageId('c'), author: old }, now - 9000);
+  rooms.start();
+
+  assert.deepEqual(new Set(network.joined), new Set([me, quoted, stranger]), 'the two newest references, not the oldest');
+  assert.equal(rooms.reason(quoted), 'ref');
+  assert.equal(rooms.reason(old), null, 'past the referenced limit');
+  rooms.stop();
+});
+
+test('a reference stops asking for a room once the post itself is held', async () => {
+  const { node, network, rooms, me } = await setup();
+  const other = await createNode();
+  const post = await other.store.publish(other.identity, 'post', { text: 'passed on' });
+  await rewisp(node, { id: post.id, author: other.identity.author });
+  rooms.start();
+  assert.ok(network.joined.has(other.identity.id), 'looking for the rewisped post');
+
+  await node.store.ingest(post.msg);
+  await until(() => !network.joined.has(other.identity.id), { message: 'left once the post arrived', timeout: 1000 });
+  assert.deepEqual([...network.joined], [me]);
+  rooms.stop();
+});
+
+test('what a page shows a placeholder for comes before the rest, and is wanted by the swarm', async () => {
+  const { node, rooms, network, me } = await setup({ budget: 2, referenced: 1 });
+  const [onScreen, inLogs] = await ids(2);
+  await rewisp(node, { id: messageId('a'), author: inLogs });
+  rooms.start();
+  rooms.show([onScreen]);
+
+  assert.equal(rooms.reason(onScreen), 'ref');
+  assert.equal(rooms.reason(inLogs), 'leaving', 'pushed out of the one referenced slot');
+  await until(() => !network.joined.has(inLogs), { message: 'the room it lost', timeout: 1000 });
+  assert.deepEqual(new Set(network.joined), new Set([me, onScreen]));
+
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+  const hello = theirs.sent.find((f) => f.t === 'hello');
+  assert.equal(hello.have[onScreen], 0);
+  assert.equal(hello.have[inLogs], 0, 'wanted even past the referenced limit');
+  mine.close();
+
+  rooms.show([]);
+  assert.equal(rooms.reason(inLogs), 'ref', 'the log from our own messages takes the slot back');
+  rooms.stop();
+});
+
+test('a reference to someone we follow changes nothing: they have a room already', async () => {
+  const { node, network, rooms, me } = await setup();
+  const [friend] = await ids(1);
+  await follow(node, friend);
+  await rewisp(node, { id: messageId('a'), author: friend });
+  rooms.start();
+  assert.deepEqual(new Set(network.joined), new Set([me, friend]));
+  assert.equal(rooms.reason(friend), 'follow');
+  rooms.stop();
+});
+
 test('followed and viewed authors are wanted by the swarm, even past the budget', async () => {
   const { node, rooms } = await setup({ budget: 1 });
   const [a, b] = await ids(2);

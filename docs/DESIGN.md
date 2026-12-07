@@ -327,8 +327,9 @@ posted; the original file never leaves the device.
 
 ### 4.3 Replies, rewisps and quotes
 
-*Designed here, not built yet. Ships in two releases like images (§4): release 1 accepts,
-stores and shows them, release 2 adds the buttons.*
+*Ships in two releases like images (§4). **Release 1 is built**: every client accepts,
+stores, replicates and shows replies, rewisps and quotes. Release 2 adds the buttons that
+write them. Parameters are marked* as built *where they differ from or refine the plan.*
 
 A **reply** is a post with a parent. A **rewisp** passes someone's post on to your
 followers unchanged (a retweet). A **quote rewisp** is a post of your own that carries
@@ -412,12 +413,15 @@ whole log:
 - Refs are followed only from posts by **you or the people you follow**, and from the post
   or thread **on screen**. A stranger's rewisp in the Everyone feed resolves only if the
   target happens to arrive.
-- Referenced authors are **on-demand rooms** with the same 10-minute linger as a viewed
-  profile, newest reference first, and at most 8 of the 24-room budget (§6), so they
-  cannot crowd out the people you follow.
-- A rewisp whose target is still missing shows as a placeholder while it is being looked
-  for, and drops out of the feed once the search is given up. It comes back if the post
-  arrives later.
+- Referenced authors get a room of their own, below the people you follow and at most 8 of
+  the 24-room budget (§6), so they cannot crowd out the people you follow. *As built*: the
+  authors a page is waiting for come first, then the newest reference in our logs and those
+  of the people we follow; a reference stops asking as soon as the message itself is held,
+  and a page stops asking when its placeholder leaves the screen (`Rooms#show`,
+  `src/ui/state/refs.jsx`), so there is no separate linger.
+- A rewisp whose target is missing shows as a placeholder saying so, and whether anyone is
+  being asked for it. It fills in if the post arrives. Nothing is invented for it: a
+  reference to a message that was never written looks exactly the same.
 
 **Threads are spread over many logs, and that is the hard part.** A thread lives in the
 log of every person who replied, and a log is only valid from seq 1: to show one reply by
@@ -448,58 +452,73 @@ says so ("3 replies here"). Two extensions are planned for when the social-dista
   posts around them, newest first, under the same metered-connection rules. A quote card
   shows the quoted post's first image; the thread page shows them all.
 
-**Views.** `src/core/views.js` gains, all per person (§3.2) and all local:
+**Views.** `src/core/views.js` gained, all per person (§3.2) and all local:
 
 - `repliesTo(id)` — direct replies, oldest first; `replyCountOf(id)`, `threadCountOf(root)`.
-- `parentOf(entry)`, `ancestorsOf(entry)` (as far as the chain is held) and
-  `threadRootOf(entry)` (verified where possible, claimed otherwise) — not to be confused
-  with `personOf`, the root *log* of §3.2.
-- `rewisps: Map(targetId -> Set(person))`, `rewispsOf(id)`, `rewispsBy(person)`.
+- `ancestorsOf(entry)` (as far as the chain is held, oldest first) and `threadRootOf(entry)`
+  (verified where possible, claimed otherwise) — not to be confused with `personOf`, the
+  root *log* of §3.2. Both stop after 64 steps, in case a client ever writes a chain
+  designed to be endless.
+- `rewisps: Map(messageId -> Set(person))`, `rewispsOf(id)`, `rewispsBy(person)`,
+  `quotedBy(entry)`, and `entryOf(id)` for resolving a ref against what we hold.
 - `postsBy` narrows to top-level posts and `repliesBy` is separate, so the post count stays
-  a post count ("12 posts · 30 replies"). The composer's "Your images" total keeps counting
-  every post of yours, replies included: it is about bytes on the device, not about the
-  feed.
-- `homeFeed()` stops returning bare entries and returns items instead:
-  `{ kind: 'post' | 'rewisp', entry, target?, rewispedBy: [person] }`. One item per post,
-  so a post rewisped by three people you follow is one card ("Alice and 2 others
-  rewisped"), and a post you already have from its author gains the rewisp line rather
-  than a second card. Its place in the feed is the newest of the events that put it there,
-  which is what a rewisp is for: it brings an older post back up. The feed holds top-level
-  posts and quotes by you and the people you follow, their rewisps, and their replies **to
-  you or to someone you follow** — a reply to a stranger is half a conversation, so it
-  stays out of the home feed and shows on the person's page.
+  a post count ("12 posts · 30 replies"), with `replyCountBy(person)` beside it. The
+  composer's "Your images" total keeps counting every post of yours, replies included: it
+  is about bytes on the device, not about the feed.
+- `homeFeed()` stops returning bare entries and returns items instead. *As built*:
+  `{ id, post, target, rewispedBy, time }` — no `kind`, because `post === null` already
+  means the placeholder (and `target` then names the log to look in), and `rewispedBy`
+  being empty already means an ordinary post. One item per post, so a post rewisped by
+  three people you follow is one card ("Alice and 2 others rewisped"), and a post you
+  already have from its author gains the rewisp line rather than a second card. Its place
+  in the feed is the newest of the events that put it there, which is what a rewisp is
+  for: it brings an older post back up. The feed holds top-level posts and quotes by you
+  and the people you follow, their rewisps, and their replies **to you or to someone you
+  follow** — a reply to a stranger is half a conversation, so it stays out of the home
+  feed and shows on the person's page.
+- `personFeed(person)` builds the same items for a person's page: their top-level posts
+  and what they passed on.
 
-**The interface.**
+**The interface.** Release 1 shows all of it; nothing here writes a message yet.
 
-- The post card gets a reply button and a rewisp button beside the like button, each with
-  its count. The rewisp button toggles; a menu on it offers Quote, which opens the composer
-  with the post attached as a quote card.
-- A rewisp in the feed is the original card under a line "↻ Alice rewisped".
-- **Thread page** `#/p/<author>/<id>`: the ancestors as far as they are held (a missing one
-  is a "not here yet" row with the searching dot, as a profile has today), the post, the
-  reply composer, then the replies oldest first, 20 at a time. Two levels are indented;
-  deeper replies are flat with a "Replying to …" line, so a long thread can't walk off the
-  right edge of a phone.
+- The post card carries a reply count beside the like, and a rewisp count once anyone has
+  passed the post on. The reply count opens the thread; so does the post's time. In
+  release 2 these become the buttons that write: the rewisp one toggles, and a menu on it
+  offers Quote, which opens the composer with the post attached.
+- A rewisp in a feed is the original card under a line "↻ Alice rewisped".
+- **Thread page** `#/p/<author>/<id>`: the chain above the post as far as it is held (and a
+  "not here yet" row with the searching dot above it when it goes further), the post,
+  highlighted, then the replies that reached this device, oldest first, 20 at a time, under
+  a heading that says "replies here". Release 2 adds the reply composer, and nesting:
+  for now every reply is flat with its "Replying to …" line, which is also what deep
+  threads fall back to, so a long thread can't walk off the right edge of a phone.
 - A reply shows "Replying to <name or short id>" above its text, from the ref's author
   alone — no need to hold the parent to name it.
-- The composer in reply mode is the same component, with the parent shown above it and its
-  draft kept per parent (`draft:reply:<id>`); from the feed it opens as a dialog.
-- A person's page lists their posts and rewisps newest first, with a Replies toggle.
-  Everyone lists posts, replies included, and adds no entries for rewisps: the post is
-  already in the list.
-- Browser tests find `.reply`, `.rewisp`, `.quote`, `.thread` and `.reply-count`.
+- A quote rewisp carries a bordered card with the quoted post: its author, time, text
+  (clamped) and, *as built*, its images, through the same component the feed uses rather
+  than a single thumbnail. A quote card never renders its own quote.
+- A person's page lists their posts and rewisps newest first, with their replies behind a
+  second tab. Everyone lists posts, replies included, and adds no entries for rewisps: the
+  post is already in the list.
+- Browser tests find `.reply`, `.rewisp`, `.quote`, `.reply-line`, `.rewisp-line`,
+  `.post.missing`, `.person-tabs` and the counts `.reply-count` / `.rewisp-count`.
 
-**Rollout.** Release 1: the validators accept `post.reply`, `post.quote` and the `rewisp`
-type; views index them; the UI renders threads, rewisp lines, quote cards and placeholders;
-rooms follow refs. Release 2 adds the reply, rewisp and quote buttons. A client older than
-release 1 rejects these messages and so stops following that log, which is why nothing may
-be written before release 1 is out — the same discipline images followed.
+**Rollout.** Release 1 (done): the validators accept `post.reply`, `post.quote` and the
+`rewisp` type; views index them; the UI renders threads, rewisp lines, quote cards and
+placeholders; rooms and the image policy follow refs. Release 2 adds the reply, rewisp and
+quote buttons. A client older than release 1 rejects these messages and so stops following
+that log, which is why nothing may be written before release 1 is everywhere — the same
+discipline images followed.
 
-**Tests.** Node: refs and bodies accepted and refused; a reply ingested before its parent;
-a reply with a false root regrouped when the parent arrives; rewisp latest-wins across a
-person's device logs; home-feed dedupe of one post rewisped by several people. Browser and
-e2e: a reply travelling between two users, a rewisp whose target is found by joining the
-author's room, and the placeholder state while it isn't.
+**Tests.** Node: the new bodies accepted and refused (`test/feed.test.js`); replies
+grouped, an orphan reply keeping its claimed root, a false root regrouped once the parent
+arrives, rewisp latest-wins across a person's device logs, feed folding and placeholders
+(`test/views.test.js`); the referenced-author rooms, their cap, and the logs they ask for
+(`test/rooms.test.js`); a rewisped post's images kept and prefetched, and dropped when the
+rewisp is undone (`test/blob-exchange.test.js`). End to end, on the built app: a reply
+reaching the post it answers and the thread page showing both, a rewisp folding into one
+card with the line that says who passed it on, a placeholder for a post nobody has, a
+quote card, and replies under the person's second tab.
 
 ## 5. Discovery and signaling
 
@@ -571,7 +590,7 @@ parameters marked *as built* where they differ from or refine the original plan.
    1. own room;
    2. the profile on screen, so opening someone's profile always looks for them;
    3. followed authors, most recently active first (activity = their newest message we hold, or when we followed them, whichever is later; interaction signals such as likes and DMs come later);
-   4. **referenced authors** *(planned with §4.3)*: authors of posts that you or the people you follow replied to, rewisped or quoted, newest reference first, at most 8 of the budget so they cannot crowd out follows;
+   4. **referenced authors** *(§4.3, built)*: authors of posts that you or the people you follow replied to, rewisped or quoted, what a page is waiting for first and then the newest reference, at most 8 of the budget so they cannot crowd out follows;
    5. **on-demand rooms**: profiles viewed in the last 10 minutes.
 
    Authors past the budget still replicate through gossip from peers met elsewhere.
@@ -663,7 +682,7 @@ Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-f
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
 - Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup).
-- **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good (with §4.3, those of posts you rewisped or quoted too); the rest are a cache of 100 MB, least recently used out first.
+- **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good, and so are those of posts you rewisped or quoted (§4.3); the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
 - **Web Locks**: a profile can be open in one tab only, so two tabs never write the same log (which would fork it).
@@ -731,7 +750,7 @@ Milestones:
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
 8. Multi-device: device logs, pairing by code, removal (done, §3.2).
-9. Threads: replies, rewisps and quote rewisps (§4.3), in two releases; thread rooms and the `threads` frame with social-distance replication.
+9. Threads: replies, rewisps and quote rewisps (§4.3). Release 1 (accept, store, replicate, show) done; release 2 adds the buttons. Thread rooms and the `threads` frame come with social-distance replication.
 10. Later: notifications ("replies to you"), groups, PWA/offline.
 
 ## 13. Open decisions

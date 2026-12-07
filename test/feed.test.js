@@ -103,11 +103,19 @@ test('body validators', async () => {
   const link = { key: bob.id, name: 'Phone', active: true, proof };
   const unlink = { key: bob.id, name: 'Phone', active: false, upTo: 3 };
 
+  const ref = { id: msgId, author: bob.id };
   const valid = {
     profile: [profileBody(), { name: 'A', enc: alice.encryptionPublicKey }],
-    post: [{ text: 'hello' }, { text: 'x'.repeat(LIMITS.postLength) }],
+    post: [
+      { text: 'hello' },
+      { text: 'x'.repeat(LIMITS.postLength) },
+      { text: 'a reply', reply: { parent: ref, root: ref } },
+      { text: 'a quote', quote: ref },
+      { text: 'both', reply: { parent: ref, root: { id: msgId, author: alice.id } }, quote: ref },
+    ],
     follow: [{ target: bob.id, following: true }, { target: bob.id, following: false }],
     like: [{ target: msgId, value: true }],
+    rewisp: [{ target: ref, value: true }, { target: ref, value: false }],
     dm: [box],
     device: [link, unlink, { ...unlink, upTo: 0 }],
   };
@@ -120,9 +128,31 @@ test('body validators', async () => {
       { name: 'A', bio: 'x'.repeat(LIMITS.bioLength + 1), enc: alice.encryptionPublicKey },
       { name: 'A', enc: alice.encryptionPublicKey, avatar: 'x' },
     ],
-    post: [{ text: ' \n ' }, { text: 'x'.repeat(LIMITS.postLength + 1) }, { text: 5 }, {}],
+    post: [
+      { text: ' \n ' },
+      { text: 'x'.repeat(LIMITS.postLength + 1) },
+      { text: 5 },
+      {},
+      { reply: { parent: ref, root: ref } }, // a reply still needs text or images
+      { quote: ref }, // a quote with nothing of its own is a rewisp
+      { text: 'x', reply: { parent: ref } },
+      { text: 'x', reply: { parent: ref, root: ref, extra: 1 } },
+      { text: 'x', reply: { parent: ref, root: msgId } },
+      { text: 'x', reply: ref },
+      { text: 'x', quote: { id: msgId } },
+      { text: 'x', quote: { id: msgId, author: bob.id, extra: 1 } },
+      { text: 'x', quote: { id: msgId.slice(1), author: bob.id } },
+      { text: 'x', quote: msgId },
+    ],
     follow: [{ target: 'bob', following: true }, { target: bob.id, following: 'yes' }],
     like: [{ target: bob.id.slice(1), value: true }, { target: msgId }],
+    rewisp: [
+      { target: msgId, value: true }, // a bare message id resolves to nothing
+      { target: ref },
+      { target: ref, value: 'yes' },
+      { target: { id: msgId, author: 'bob' }, value: true },
+      { target: ref, value: true, extra: 1 },
+    ],
     dm: [
       { ...box, to: bob.id },
       { ...box, keys: [] },

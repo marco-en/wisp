@@ -17,7 +17,14 @@ import { AuthorLink, ShortId } from '../../components/people.jsx';
 import { monoFamily } from '../../theme.js';
 
 const SOURCE_LABELS = { internet: 'internet', local: 'this browser', manual: 'invite' };
-const ROOM_REASONS = { own: 'your room', viewing: 'viewing', follow: 'following', recent: 'viewed recently', leaving: 'leaving' };
+const ROOM_REASONS = {
+  own: 'your room',
+  viewing: 'viewing',
+  follow: 'following',
+  ref: 'a post someone passed on',
+  recent: 'viewed recently',
+  leaving: 'leaving',
+};
 const TRACKER_STATES = { open: 'connected', connecting: 'connecting…' };
 
 /** A list of status rows, separated by dividers; muted details go to the right. */

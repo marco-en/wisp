@@ -347,6 +347,83 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alice.page.waitFor(`!document.querySelector('.composer .draft-images')`, { message: 'draft empty' });
     });
 
+    // Threads (DESIGN.md §4.3). Release 1 only shows them, so Carol writes
+    // the replies, rewisps and quotes from her scripted page.
+    let alicePostId;
+
+    await step("a reply reaches the post it answers, and the thread page shows both", async () => {
+      await alice.page.bringToFront();
+      await alice.go('#/everyone');
+      alicePostId = await alice.page.evaluate(alice.postExpr('Hello from Alice! 👋', '?.dataset.id'));
+      await carol.evaluate(`window.__carol.reply(${js(alicePostId)}, ${js(aliceId)}, 'Replying from Carol')`);
+      await alice.page.waitFor(alice.postExpr('Hello from Alice! 👋', `?.querySelector('.reply-count')?.textContent === '1'`), {
+        message: 'reply counted on the post',
+        timeout: 20_000,
+      });
+
+      await alice.page.evaluate(alice.postExpr('Hello from Alice! 👋', `.querySelector('.reply').click()`));
+      await alice.page.waitFor(`location.hash.startsWith('#/p/')`, { message: 'thread page open' });
+      await alice.page.waitFor(alice.postExpr('Replying from Carol', `?.querySelector('.reply-line')?.textContent === 'Replying to Alice'`), {
+        message: 'the reply, saying who it answers',
+      });
+      const current = await alice.page.evaluate(`document.querySelector('.post.current')?.dataset.id`);
+      if (current !== alicePostId) throw new Error('the thread page should show the answered post, highlighted');
+    });
+
+    await step('a rewisp by someone you follow brings the post into your feed, saying who passed it on', async () => {
+      const carolId = await carol.evaluate('window.__carol.id');
+      await bob.page.bringToFront();
+      await bob.go(`#/u/${carolId}`);
+      await bob.page.waitFor(`document.querySelector('.person .follow')`, { message: "carol's page at bob" });
+      await bob.click('.person .follow');
+      await bob.page.waitFor(`document.querySelector('.person .follow.on')`, { message: 'bob follows carol' });
+
+      await carol.evaluate(`window.__carol.rewisp(${js(alicePostId)}, ${js(aliceId)})`);
+      await bob.go('#/home');
+      await bob.page.waitFor(bob.postExpr('Hello from Alice! 👋', `?.querySelector('.rewisp-line')?.textContent === 'Carol rewisped'`), {
+        message: "the rewisp line on alice's post",
+        timeout: 20_000,
+      });
+      const cards = await bob.page.evaluate(
+        `[...document.querySelectorAll('.post')].filter((p) => p.querySelector('.post-text')?.textContent === 'Hello from Alice! 👋').length`,
+      );
+      if (cards !== 1) throw new Error(`a post already in the feed should gain the line, not a second card (${cards} cards)`);
+      await bob.page.waitFor(bob.postExpr('Hello from Alice! 👋', `?.querySelector('.rewisp-count')?.textContent === '1'`), {
+        message: 'the rewisp counted on the post',
+      });
+
+      // A rewisp of a post nobody here has: the feed says so instead of hiding it.
+      const { id: nobody } = await createIdentity();
+      await carol.evaluate(`window.__carol.rewisp(${js('M'.repeat(43))}, ${js(nobody)})`);
+      await bob.page.waitFor(
+        `[...document.querySelectorAll('.post.missing')].some((p) => p.querySelector('.rewisp-line')?.textContent === 'Carol rewisped' && p.querySelector('.missing-post'))`,
+        { message: 'a placeholder for the post that has not arrived', timeout: 20_000 },
+      );
+      await bob.page.waitFor(`document.querySelector('.post.missing .post-text') === null`, { message: 'nothing invented for it' });
+    });
+
+    await step('a quote rewisp carries the post it quotes', async () => {
+      await carol.evaluate(`window.__carol.quote(${js(alicePostId)}, ${js(aliceId)}, 'Worth reading:')`);
+      await bob.page.waitFor(bob.postExpr('Worth reading:', `?.querySelector('.quote .post-text')?.textContent === 'Hello from Alice! 👋'`), {
+        message: 'the quoted post inside the card',
+        timeout: 20_000,
+      });
+      const author = await bob.page.evaluate(bob.postExpr('Worth reading:', `?.querySelector('.quote .author')?.textContent`));
+      if (author !== 'Alice') throw new Error(`the quote should name its author, not ${author}`);
+    });
+
+    await step("replies are on a person's page, in the second tab", async () => {
+      const carolId = await carol.evaluate('window.__carol.id');
+      await bob.go(`#/u/${carolId}`);
+      await bob.page.waitFor(`document.querySelector('.person-tabs .tab-replies')`, { message: 'the tabs' });
+      await bob.page.waitFor(bob.postExpr('Worth reading:'), { message: 'her quote is a post of her own' });
+      if (await bob.page.evaluate(`${bob.postExpr('Replying from Carol')} ? true : false`)) {
+        throw new Error('a reply should not be among the posts');
+      }
+      await bob.click('.person-tabs .tab-replies');
+      await bob.page.waitFor(bob.postExpr('Replying from Carol'), { message: 'the reply under Replies' });
+    });
+
     await step('a second tab with the same profile is refused', async () => {
       const dup = await chrome.openPage(appUrl('alice'));
       await dup.waitFor(`document.querySelector('.fatal h1')?.textContent === 'Already open in another tab'`);
@@ -370,6 +447,9 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
         await bob.go(`#/u/${aliceId}`);
         await new Promise((r) => setTimeout(r, 300));
         await shot(bob.page, '06-person');
+        await bob.go(`#/p/${aliceId}/${alicePostId}`);
+        await new Promise((r) => setTimeout(r, 300));
+        await shot(bob.page, '06b-thread');
         await alice.page.setColorScheme('dark');
         await alice.go('#/everyone');
         await new Promise((r) => setTimeout(r, 300));

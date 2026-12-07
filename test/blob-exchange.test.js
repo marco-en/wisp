@@ -185,6 +185,46 @@ test('on a metered connection nothing is prefetched, but requested images still 
   await until(() => a.blobs.has(first.hash), { message: 'prefetch once unmetered', timeout: 4000 });
 });
 
+test('a post you rewisped is kept like your own; what a follow passed on is prefetched', async () => {
+  const [a, b, stranger] = await Promise.all([createMediaNode(), createMediaNode(), createMediaNode()]);
+  const mine = await fakeImage(1000, { fill: 1 });
+  const theirs = await fakeImage(1000, { fill: 2 });
+  const passed = await postImages(stranger, [mine]);
+  const alsoPassed = await postImages(stranger, [theirs]);
+  link(a, stranger);
+  link(b, stranger);
+  await synced(a, alsoPassed);
+  await sleep(1300);
+  assert.equal(a.blobs.has(mine.hash), false, 'a stranger we do not follow: nothing prefetched');
+  assert.equal(a.media.keeps(mine.hash), false);
+
+  // We pass one on ourselves: its images are ours to serve from now on.
+  await a.store.publish(a.identity, 'rewisp', { target: { id: passed.id, author: stranger.identity.author }, value: true });
+  await until(() => a.blobs.has(mine.hash), { message: 'the post we rewisped', timeout: 4000 });
+  assert.ok(a.media.keeps(mine.hash), 'kept for good: our followers see it because of us');
+  assert.equal(a.media.keeps(theirs.hash), false, 'the other post is still a stranger’s');
+
+  // B follows us; what we passed on is prefetched for them, but not kept.
+  await b.store.publish(b.identity, 'follow', { target: a.identity.id, following: true });
+  link(a, b);
+  await until(() => b.blobs.has(mine.hash), { message: 'prefetched through the rewisp', timeout: 4000 });
+  assert.equal(b.media.keeps(mine.hash), false, 'only the person who passed it on keeps it');
+});
+
+test('un-rewisping stops keeping the post’s images', async () => {
+  const [a, stranger] = await Promise.all([createMediaNode(), createMediaNode()]);
+  const img = await fakeImage(1000, { fill: 7 });
+  const post = await postImages(stranger, [img]);
+  link(a, stranger);
+  await synced(a, post);
+  const target = { id: post.id, author: stranger.identity.author };
+  const now = Date.now();
+  await a.store.publish(a.identity, 'rewisp', { target, value: true }, { ts: now - 1000 });
+  await until(() => a.media.keeps(img.hash), { message: 'kept while rewisped' });
+  await a.store.publish(a.identity, 'rewisp', { target, value: false }, { ts: now });
+  assert.equal(a.media.keeps(img.hash), false);
+});
+
 test('prefetching off: never prefetches', async () => {
   const [a, b] = await Promise.all([createMediaNode({ media: { prefetch: 'never' } }), createMediaNode()]);
   const img = await fakeImage(1000);

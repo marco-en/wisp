@@ -1,9 +1,12 @@
-// A third person for the app scenario, "Carol", who posts images. There is no
-// image composer yet, so this page runs the real core and networking code
-// without the UI: it joins the app's tabs over BroadcastChannel, publishes
-// posts with real WebP images, and serves their blobs.
+// A third person for the app scenario, "Carol", who posts images and passes
+// other people's posts on. The app's composer writes neither images from a
+// script nor replies and rewisps (release 1 only shows those, DESIGN.md §4.3),
+// so this page runs the real core and networking code without the UI: it joins
+// the app's tabs over BroadcastChannel, publishes posts with real WebP images,
+// serves their blobs, and takes orders from the scenario.
 //
-// window.__carol: { ready, id, posts: { grid, sensitive }, zoomHash } once published.
+// window.__carol once published: { ready, id, author, posts: { grid, sensitive },
+// zoomHash, peers(), requested, reply(), rewisp(), quote() }.
 
 import { createIdentity } from '../../src/core/identity.js';
 import { MemoryBackend } from '../../src/core/memory-backend.js';
@@ -55,12 +58,21 @@ swarm.on('conn', (conn) =>
 const network = new Network({ swarm, namespace: NAMESPACE, iceServers: [], joinGlobal: false });
 network.enableLocal();
 
+const publish = async (type, body) => (await store.publish(identity, type, body)).id;
+
 window.__carol = {
   ready: true,
   id: identity.id,
+  author: identity.author,
   posts: { grid: grid.entry.id, sensitive: sensitive.entry.id },
   zoomHash: grid.images[0].zoom.hash,
   peers: () => swarm.peers().filter((p) => p.remote).length,
   requested,
+  /** Answer a post: a direct reply, so parent and root are the same message. */
+  reply: (id, author, text) => publish('post', { text, reply: { parent: { id, author }, root: { id, author } } }),
+  /** Pass a post on unchanged, or take it back with `on: false`. */
+  rewisp: (id, author, on = true) => publish('rewisp', { target: { id, author }, value: on }),
+  /** Pass a post on with something of our own. */
+  quote: (id, author, text) => publish('post', { text, quote: { id, author } }),
 };
 document.getElementById('out').textContent = `Carol ${identity.id} is online with ${store.size} messages.`;

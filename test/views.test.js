@@ -5,6 +5,7 @@ import { MemoryBackend } from '../src/core/memory-backend.js';
 import { createIdentity } from '../src/core/identity.js';
 import { createMessage } from '../src/core/feed.js';
 import { buildViews, sortTime, shortId } from '../src/core/views.js';
+import { createDevice } from './helpers.js';
 
 async function setup() {
   const [alice, bob, carol] = await Promise.all([createIdentity(), createIdentity(), createIdentity()]);
@@ -63,7 +64,7 @@ test('posts are newest first; home feed is me plus people I follow', async () =>
 
   const v = buildViews(store, alice.id);
   assert.deepEqual(v.posts.map((e) => e.msg.body.text), ['c1', 'b1', 'a1']);
-  assert.deepEqual(v.homeFeed().map((e) => e.msg.body.text), ['b1', 'a1']);
+  assert.deepEqual(v.homeFeed().map((item) => item.post.msg.body.text), ['b1', 'a1']);
   assert.deepEqual(v.postsBy(carol.id).map((e) => e.msg.body.text), ['c1']);
   assert.equal(v.postCountOf(alice.id), 1);
 });
@@ -85,4 +86,182 @@ test('a future-dated post sorts no later than when it was received', async () =>
 
 test('shortId', () => {
   assert.equal(shortId('abcdefghijklmnop'), 'abcdefgh');
+});
+
+// ------------------------------------------------------------ threads (DESIGN.md §4.3)
+
+const ref = (entry, who) => ({ id: entry.id, author: who.author });
+const reply = (parent, root = parent) => ({ parent, root });
+
+test('replies are grouped by the message they answer, and counted apart from posts', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const post = await pub(alice, 'post', { text: 'what do you think?' });
+  const first = await pub(bob, 'post', { text: 'good', reply: reply(ref(post, alice)) }, { ts: post.msg.ts + 1 });
+  const second = await pub(carol, 'post', { text: 'bad', reply: reply(ref(post, alice)) }, { ts: post.msg.ts + 2 });
+  const nested = await pub(alice, 'post', { text: 'why?', reply: { parent: ref(second, carol), root: ref(post, alice) } });
+
+  const v = buildViews(store, alice.id);
+  assert.deepEqual(
+    v.repliesTo(post.id).map((e) => e.msg.body.text),
+    ['good', 'bad'],
+    'oldest first',
+  );
+  assert.equal(v.replyCountOf(post.id), 2, 'direct replies');
+  assert.equal(v.threadCountOf(post.id), 3, 'the whole thread, nested replies included');
+  assert.equal(v.threadRootOf(nested), post.id);
+  assert.deepEqual(
+    v.ancestorsOf(nested).map((e) => e.msg.body.text),
+    ['what do you think?', 'bad'],
+    'oldest first',
+  );
+  assert.deepEqual(v.ancestorsOf(post), []);
+
+  assert.deepEqual(v.postsBy(alice.id).map((e) => e.msg.body.text), ['what do you think?'], 'posts are top-level only');
+  assert.deepEqual(v.repliesBy(alice.id).map((e) => e.msg.body.text), ['why?']);
+  assert.equal(v.postCountOf(alice.id), 1);
+  assert.equal(v.replyCountBy(alice.id), 1);
+  assert.equal(v.posts.length, 4, 'every post, replies included');
+  assert.equal(v.entryOf(first.id).msg.body.text, 'good');
+  assert.equal(v.entryOf('nothing'), null);
+});
+
+test('a reply whose parent is missing keeps the root it claims', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const root = await pub(alice, 'post', { text: 'root' });
+  const absent = { id: 'M'.repeat(43), author: bob.author };
+  const orphan = await pub(carol, 'post', { text: 'answering something we lack', reply: { parent: absent, root: ref(root, alice) } });
+
+  const v = buildViews(store, alice.id);
+  assert.equal(v.threadRootOf(orphan), root.id);
+  assert.deepEqual(v.ancestorsOf(orphan), []);
+  assert.equal(v.threadCountOf(root.id), 1, 'it counts in the thread it claims');
+  assert.equal(v.replyCountOf(root.id), 0, 'but it answers the message we lack, not the root');
+});
+
+test('a reply that claims a false root is moved to the thread its parent belongs to', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const popular = await pub(alice, 'post', { text: 'popular' });
+  const quiet = await pub(bob, 'post', { text: 'quiet' });
+  // carol answers bob but points the thread at alice's post.
+  const sneaky = await pub(carol, 'post', { text: 'buy my coin', reply: { parent: ref(quiet, bob), root: ref(popular, alice) } });
+
+  const v = buildViews(store, alice.id);
+  assert.equal(v.threadRootOf(sneaky), quiet.id, 'the parent decides');
+  assert.equal(v.threadCountOf(popular.id), 0);
+  assert.equal(v.threadCountOf(quiet.id), 1);
+});
+
+test('rewisps: the latest value wins per person, across their devices', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const { identity: phone, link } = await createDevice(alice);
+  const now = Date.now();
+  await pub(alice, 'device', link, { ts: now - 9000 });
+  const post = await pub(carol, 'post', { text: 'pass it on' }, { ts: now - 8000 });
+  const target = ref(post, carol);
+
+  await pub(alice, 'rewisp', { target, value: true }, { ts: now - 7000 });
+  await pub(phone, 'rewisp', { target, value: false }, { ts: now - 6000 }); // undone on the other device
+  await pub(bob, 'rewisp', { target, value: true }, { ts: now - 5000 });
+  await pub(bob, 'rewisp', { target: { id: 'X'.repeat(43), author: carol.author }, value: true }, { ts: now - 4000 });
+
+  const v = buildViews(store, carol.id);
+  assert.deepEqual([...v.rewispsOf(post.id)], [bob.id], 'one entry per person, latest wins across logs');
+  assert.equal(v.rewispsOf('nothing').size, 0);
+  assert.deepEqual(v.rewispsBy(alice.id), [], 'an undone rewisp is not one');
+  assert.deepEqual(
+    v.rewispsBy(bob.id).map((r) => r.target.id),
+    ['X'.repeat(43), post.id],
+    'newest first, a missing target included',
+  );
+});
+
+test('the home feed folds rewisps into one item per post', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const now = Date.now();
+  await pub(alice, 'follow', { target: bob.id, following: true });
+  await pub(alice, 'follow', { target: carol.id, following: true });
+  const stranger = await createIdentity();
+  const old = await pub(stranger, 'post', { text: 'from a stranger' }, { ts: now - 10_000 });
+  const own = await pub(bob, 'post', { text: 'by bob' }, { ts: now - 9000 });
+  await pub(bob, 'rewisp', { target: ref(old, stranger), value: true }, { ts: now - 2000 });
+  await pub(carol, 'rewisp', { target: ref(old, stranger), value: true }, { ts: now - 1000 });
+  await pub(carol, 'rewisp', { target: ref(own, bob), value: true }, { ts: now - 500 });
+
+  const items = buildViews(store, alice.id).homeFeed();
+  assert.deepEqual(
+    items.map((item) => [item.post.msg.body.text, item.rewispedBy.length]),
+    [
+      ['by bob', 1], // already in the feed from bob: it gains the rewisp line, not a second card
+      ['from a stranger', 2],
+    ],
+    'newest event first, one item per post',
+  );
+  assert.deepEqual(items[1].rewispedBy, [carol.id, bob.id], 'newest rewisp first');
+});
+
+test('the home feed shows a placeholder for a rewisped post that has not arrived', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  await pub(alice, 'follow', { target: bob.id, following: true });
+  const absent = { id: 'M'.repeat(43), author: carol.author };
+  await pub(bob, 'rewisp', { target: absent, value: true });
+
+  const [item] = buildViews(store, alice.id).homeFeed();
+  assert.equal(item.post, null);
+  assert.deepEqual(item.target, absent, 'which log to look in');
+  assert.deepEqual(item.rewispedBy, [bob.id]);
+});
+
+test('a rewisp of anything but a post is ignored once that message is held', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  await pub(alice, 'follow', { target: bob.id, following: true });
+  const follow = await pub(carol, 'follow', { target: alice.id, following: true });
+  await pub(bob, 'rewisp', { target: ref(follow, carol), value: true });
+  assert.deepEqual(buildViews(store, alice.id).homeFeed(), []);
+});
+
+test('the home feed keeps replies in a conversation it can follow', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const stranger = await createIdentity();
+  await pub(alice, 'follow', { target: bob.id, following: true });
+  const mine = await pub(alice, 'post', { text: 'mine' });
+  const theirs = await pub(stranger, 'post', { text: 'theirs' });
+  await pub(bob, 'post', { text: 'to me', reply: reply(ref(mine, alice)) });
+  await pub(bob, 'post', { text: 'to a stranger', reply: reply(ref(theirs, stranger)) });
+  await pub(carol, 'post', { text: 'from someone I do not follow', reply: reply(ref(mine, alice)) });
+
+  const texts = buildViews(store, alice.id)
+    .homeFeed()
+    .map((item) => item.post.msg.body.text);
+  assert.deepEqual(new Set(texts), new Set(['mine', 'to me']));
+});
+
+test("a person's page lists their posts and rewisps, not their replies", async () => {
+  const { alice, bob, store, pub } = await setup();
+  const now = Date.now();
+  const theirs = await pub(bob, 'post', { text: 'by bob' }, { ts: now - 3000 });
+  await pub(alice, 'post', { text: 'mine' }, { ts: now - 2000 });
+  await pub(alice, 'post', { text: 'my reply', reply: reply(ref(theirs, bob)) }, { ts: now - 1500 });
+  await pub(alice, 'rewisp', { target: ref(theirs, bob), value: true }, { ts: now - 1000 });
+
+  const v = buildViews(store, alice.id);
+  assert.deepEqual(
+    v.personFeed(alice.id).map((item) => [item.post.msg.body.text, item.rewispedBy]),
+    [
+      ['by bob', [alice.id]],
+      ['mine', []],
+    ],
+  );
+  assert.deepEqual(v.repliesBy(alice.id).map((e) => e.msg.body.text), ['my reply']);
+});
+
+test('a quoted post is resolved when it is held', async () => {
+  const { alice, bob, store, pub } = await setup();
+  const post = await pub(bob, 'post', { text: 'quotable' });
+  const quoting = await pub(alice, 'post', { text: 'look at this', quote: ref(post, bob) });
+  const absent = await pub(alice, 'post', { text: 'look at that', quote: { id: 'M'.repeat(43), author: bob.author } });
+
+  const v = buildViews(store, alice.id);
+  assert.equal(v.quotedBy(quoting).id, post.id);
+  assert.equal(v.quotedBy(absent), null);
+  assert.equal(v.quotedBy(post), null);
 });

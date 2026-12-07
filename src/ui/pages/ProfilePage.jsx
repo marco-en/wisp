@@ -8,7 +8,7 @@ import { IdLine, Section } from '../components/common.jsx';
 import { ProfileForm } from '../components/ProfileForm.jsx';
 import { BackupSection } from '../components/Backup.jsx';
 import { DevicesSection } from '../components/Devices.jsx';
-import { PostList } from '../components/posts.jsx';
+import { FeedList } from '../components/posts.jsx';
 
 export function ProfilePage() {
   const { identity, profileName } = useServices();
@@ -30,7 +30,7 @@ export function ProfilePage() {
       <Typography variant="h2" component="h2" className="section-title" sx={{ pt: 1.5, px: 0.5 }}>
         Your posts
       </Typography>
-      <PostList entries={views.postsBy(identity.id)} emptyText="You haven't posted yet." />
+      <FeedList items={views.personFeed(identity.id)} emptyText="You haven't posted yet." />
     </Stack>
   );
 }
