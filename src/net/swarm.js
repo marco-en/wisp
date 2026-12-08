@@ -5,11 +5,13 @@
 // and optionally `source` / `topic` labels. Peer (WebRTC) is one; tests use fakes.
 //
 // Frames are JSON:
-//   hello { t, v, author, all, have, blobs?, session?, trackers? }
+//   hello { t, v, author, all, have, more?, blobs?, session?, trackers? }
 //                                      first frame on every connection.
 //                                      have: { author: latestSeq } for the logs
 //                                      the sender holds or wants (0 = wants, has
 //                                      none); all: also send logs not in `have`;
+//                                      more: true when the clock didn't fit and
+//                                      `have` frames follow (below);
 //                                      blobs: true if the sender serves images on
 //                                      the connection's blobs channel (§7.2);
 //                                      session: random id of the sender's swarm
@@ -18,8 +20,19 @@
 //                                      URLs that worked for the sender lately
 //                                      (DESIGN.md §5.1), added through the
 //                                      `helloExtras` option.
+//   have  { t, have, more? }           the rest of a clock that didn't fit in the
+//                                      hello, in order, the last one without
+//                                      `more`. The receiver holds its answer back
+//                                      until the clock is whole, so it doesn't
+//                                      push logs the sender already has.
 //   want  { t, have }                  send what follows these seqs (gap repair)
 //   msgs  { t, msgs }                  signed messages, at most ~64 KB per frame
+//
+// A clock has one entry per log and so outgrows any frame (see chunkClock); a
+// peer too old to know the `have` frame ignores them and reads the first chunk
+// alone, which costs duplicates rather than correctness. That is why this
+// needs no protocol bump: unknown fields and unknown frame types are both
+// already ignored.
 //
 // Events: 'peers' (connection set or identities changed),
 //         'conn' (conn) for every connection added, before its hello,
@@ -44,6 +57,12 @@ const MAX_FRAME_CHARS = 512 * 1024;
 const MAX_BATCH_CHARS = 64 * 1024;
 const MAX_MSGS_PER_FRAME = 1000;
 const MAX_CLOCK_ENTRIES = 100_000;
+// A clock entry is ~49 characters and a clock holds one per log, so a clock
+// has no bound of its own: one chunk per frame is what keeps it sendable.
+// Chrome refuses a data-channel message over 256 KiB whatever the remote
+// advertises, and 64 KiB is the size every implementation accepts, so chunks
+// are kept under that with room to spare for the frame around them.
+const MAX_CLOCK_CHARS = 48 * 1024;
 const HELLO_TIMEOUT_MS = 15_000;
 const WANT_THROTTLE_MS = 5_000;
 const SESSION_RE = /^[A-Za-z0-9]{8,32}$/;
@@ -57,6 +76,25 @@ function parseClock(value) {
     if (isAuthorId(author) && Number.isSafeInteger(seq) && seq >= 0) clock.set(author, seq);
   }
   return clock;
+}
+
+/**
+ * Split clock entries into objects that each fit in one frame, in the order
+ * given. Always returns at least one chunk, so a hello always has a `have`.
+ */
+function chunkClock(entries) {
+  const chunks = [{}];
+  let size = 0;
+  for (const [author, seq] of entries) {
+    const length = author.length + String(seq).length + 5; // "author":seq,
+    if (size > 0 && size + length > MAX_CLOCK_CHARS) {
+      chunks.push({});
+      size = 0;
+    }
+    chunks[chunks.length - 1][author] = seq;
+    size += length;
+  }
+  return chunks;
 }
 
 export class Swarm extends Emitter {
@@ -140,9 +178,11 @@ export class Swarm extends Emitter {
     const added = [...next].filter((a) => !this.#wanted.has(a));
     this.#wanted = next;
     if (!added.length) return;
-    const have = Object.fromEntries(added.map((a) => [a, this.#store.latest(a)?.seq ?? 0]));
+    // Each chunk is a complete request on its own, so these need no `more`.
+    const chunks = chunkClock(added.map((a) => [a, this.#store.latest(a)?.seq ?? 0]));
     for (const record of this.#records.values()) {
-      if (record.remote) this.#send(record, { t: 'want', have });
+      if (!record.remote) continue;
+      for (const have of chunks) this.#send(record, { t: 'want', have });
     }
   }
 
@@ -184,29 +224,43 @@ export class Swarm extends Emitter {
       since: Date.now(),
       closed: false,
       helloTimer: null,
+      pendingClock: null, // the remote's clock so far, while its frames say more follow
+      clockTimer: null,
     };
     this.#records.set(conn, record);
     conn.on('message', (data) => this.#onFrame(record, data));
     conn.on('close', () => this.#remove(record));
     record.helloTimer = setTimeout(() => record.remote || conn.close(), this.#helloTimeout);
     this.emit('conn', conn);
+    const chunks = chunkClock(this.#clockEntries());
     this.#send(record, {
       ...this.#helloExtras(),
       t: 'hello',
       v: PROTOCOL_VERSION,
       author: this.#identity.author,
       all: true, // open replication for now; social-distance sets come later
-      have: this.#hello(),
+      have: chunks[0],
+      ...(chunks.length > 1 && { more: true }),
       ...(this.#blobs && typeof conn.sendBlob === 'function' ? { blobs: true } : {}),
       session: this.#session,
     });
+    for (let i = 1; i < chunks.length; i++) {
+      this.#send(record, { t: 'have', have: chunks[i], ...(i < chunks.length - 1 && { more: true }) });
+    }
     this.emit('peers');
   }
 
-  #hello() {
+  /**
+   * Our clock as ordered entries. Logs we want but hold nothing of come
+   * first: a peer too old to read the `have` frames sees only the first
+   * chunk, and there a missing "I want this" costs us data, while a missing
+   * "I hold this" only costs duplicates.
+   */
+  #clockEntries() {
     const have = this.#store.clock();
-    for (const author of this.#wanted) have[author] ??= 0;
-    return have;
+    const wanted = [];
+    for (const author of this.#wanted) if (!(author in have)) wanted.push([author, 0]);
+    return [...wanted, ...Object.entries(have)];
   }
 
   #serves(record, author) {
@@ -251,6 +305,8 @@ export class Swarm extends Emitter {
     switch (frame.t) {
       case 'hello':
         return this.#onHello(record, frame);
+      case 'have':
+        return this.#onHave(record, frame);
       case 'want':
         return this.#sendMissing(record, frame.have, false);
       case 'msgs':
@@ -300,7 +356,39 @@ export class Swarm extends Emitter {
     this.#learn(record, have);
     this.emit('peers');
     this.emit('hello', remote, frame);
-    this.#sendMissingFor(record, have, record.all);
+    if (frame.more !== true) {
+      this.#sendMissingFor(record, have, record.all);
+      return;
+    }
+    // The clock didn't fit in the hello. Answering now would push every log
+    // the chunks still to come already account for, which is the whole point
+    // of sending a clock, so wait for them — but not for ever.
+    record.pendingClock = have;
+    record.clockTimer = setTimeout(() => this.#clockDone(record), this.#helloTimeout);
+  }
+
+  /** A chunk of a clock whose first part came in a hello (or an earlier `have`). */
+  #onHave(record, frame) {
+    if (!record.pendingClock) return; // nothing promised more, or the clock is already whole
+    const clock = parseClock(frame.have);
+    if (!clock) return;
+    for (const [author, seq] of clock) {
+      if (record.pendingClock.size >= MAX_CLOCK_ENTRIES) break;
+      record.pendingClock.set(author, seq);
+    }
+    if (frame.more === true && record.pendingClock.size < MAX_CLOCK_ENTRIES) return;
+    this.#clockDone(record);
+  }
+
+  /** Answer a chunked clock: whole, or as much of it as arrived in time. */
+  #clockDone(record) {
+    const clock = record.pendingClock;
+    if (record.closed || !clock) return;
+    record.pendingClock = null;
+    clearTimeout(record.clockTimer);
+    record.clockTimer = null;
+    this.#learn(record, clock);
+    this.#sendMissingFor(record, clock, record.all);
   }
 
   async #onMsgs(record, msgs) {
@@ -338,7 +426,9 @@ export class Swarm extends Emitter {
           break;
       }
     }
-    if (Object.keys(want).length) this.#send(record, { t: 'want', have: want });
+    if (Object.keys(want).length) {
+      for (const have of chunkClock(Object.entries(want))) this.#send(record, { t: 'want', have });
+    }
     if (added.length) this.#forward(added, record);
   }
 
@@ -398,6 +488,7 @@ export class Swarm extends Emitter {
     if (record.closed) return;
     record.closed = true;
     clearTimeout(record.helloTimer);
+    clearTimeout(record.clockTimer);
     this.#records.delete(record.conn);
     this.emit('peers');
   }

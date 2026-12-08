@@ -331,3 +331,90 @@ test('hello carries extra fields, and accepted hellos are announced', async () =
   assert.deepEqual(heard[0], { remote: a.identity.author, trackers: ['wss://a.example'] });
   assert.equal(b.swarm.peers()[0].remote, a.identity.author, 'extras cannot override the swarm’s own fields');
 });
+
+// ------------------------------------------------------------ chunked clocks
+
+/** A syntactically valid author id, without the cost of a real keypair.
+ *  Padded with '-', which base36 never produces, so no two ids collide. */
+const fakeId = (i) => ('A' + i.toString(36)).padEnd(43, '-');
+
+test('a clock too large for one frame is split over hello and have frames', async () => {
+  const node = await createNode();
+  const wanted = Array.from({ length: 4000 }, (_, i) => fakeId(i));
+  node.swarm.setWanted(wanted);
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+
+  const hello = theirs.sent.find((f) => f.t === 'hello');
+  const haves = theirs.sent.filter((f) => f.t === 'have');
+  assert.ok(haves.length >= 2, `expected continuation frames, got ${haves.length}`);
+  assert.equal(hello.more, true, 'the hello says more follow');
+  for (const f of haves.slice(0, -1)) assert.equal(f.more, true);
+  assert.equal(haves.at(-1).more, undefined, 'the last chunk says nothing more follows');
+  // Every frame has to fit the smallest data-channel message any browser takes.
+  for (const f of [hello, ...haves]) {
+    assert.ok(JSON.stringify(f).length < 64 * 1024, `frame of ${JSON.stringify(f).length} chars`);
+  }
+  const whole = Object.assign({}, hello.have, ...haves.map((f) => f.have));
+  assert.deepEqual(Object.keys(whole).sort(), [...wanted].sort(), 'every wanted log is announced, once');
+  mine.close();
+});
+
+test('a chunked clock is answered only once it is whole', async () => {
+  const [a, other] = await Promise.all([createNode(), createNode()]);
+  await postMany(a, 2, 'a');
+  await postMany(other, 2, 'o');
+  link(a, other);
+  await until(() => sameClock(a, other), { message: 'sync' });
+
+  const [mine, theirs] = connPair();
+  a.swarm.add(theirs);
+  const id = (await createIdentity()).id;
+  const msgs = () => theirs.sent.filter((f) => f.t === 'msgs').flatMap((f) => f.msgs);
+  // Chunk one alone would already have a's whole log to answer with.
+  mine.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, author: id, all: false, have: { [a.identity.id]: 0 }, more: true }));
+  await sleep(30);
+  assert.deepEqual(msgs(), [], 'nothing is pushed while more chunks are promised');
+
+  mine.send(JSON.stringify({ t: 'have', have: { [other.identity.id]: 1 } }));
+  await until(() => msgs().length === 3, { message: 'the answer to the whole clock' });
+  assert.deepEqual(
+    msgs().map((m) => [m.author === a.identity.id ? 'a' : 'other', m.seq]),
+    [
+      ['a', 1],
+      ['a', 2],
+      ['other', 2],
+    ],
+    'both chunks are honoured: all of a, and only what other lacks',
+  );
+  mine.close();
+});
+
+test('a promised clock that never arrives is answered with what did', async () => {
+  const node = await createNode({ helloTimeout: 60 });
+  await postMany(node, 2);
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+  const id = (await createIdentity()).id;
+  mine.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, author: id, all: false, have: { [node.identity.id]: 0 }, more: true }));
+  await until(() => theirs.sent.some((f) => f.t === 'msgs'), { message: 'the wait gives up and answers' });
+  assert.equal(node.swarm.peers().length, 1, 'the connection stays open');
+
+  // A late chunk after that is ignored rather than answered twice.
+  const before = theirs.sent.filter((f) => f.t === 'msgs').length;
+  mine.send(JSON.stringify({ t: 'have', have: { [id]: 0 } }));
+  await sleep(30);
+  assert.equal(theirs.sent.filter((f) => f.t === 'msgs').length, before);
+  mine.close();
+});
+
+test('a have frame before any hello is ignored', async () => {
+  const node = await createNode();
+  await postMany(node, 2);
+  const [mine, theirs] = connPair();
+  node.swarm.add(theirs);
+  mine.send(JSON.stringify({ t: 'have', have: { [node.identity.id]: 0 } }));
+  await sleep(30);
+  assert.deepEqual(theirs.sent.filter((f) => f.t === 'msgs'), [], 'no state before the sender is identified');
+  mine.close();
+});

@@ -657,7 +657,8 @@ Mitigations:
 ## 7. Replication (gossip)
 
 - One ordered, reliable data channel per peer; JSON frames.
-- `hello { v, author, all, have: {authorId: latestSeq}, session, trackers }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection. `session` is a random id per page load (8–32 letters and digits), used only to resolve duplicate connections; older peers don't send it. `trackers` lists up to 8 tracker URLs that answered the sender in the last 7 days (§5.1); older peers neither send nor read it.
+- `hello { v, author, all, have: {authorId: latestSeq}, more, session, trackers }`, the first frame on every connection. `have` covers the sender's replication set (seq 0 = wanted but not held), which tells the other side what to push. `all: true` asks for every log the other side holds, including ones not listed (open replication, v1). `v` is the protocol version; a mismatch closes the connection. `session` is a random id per page load (8–32 letters and digits), used only to resolve duplicate connections; older peers don't send it. `trackers` lists up to 8 tracker URLs that answered the sender in the last 7 days (§5.1); older peers neither send nor read it. `more` is explained below.
+- **A clock does not fit in a frame.** It carries one entry per log held or wanted, ~49 characters each, so it grows without bound while a data channel refuses any message over 256 KiB (Chrome's limit whatever the remote advertises; 64 KiB is the size every implementation accepts). An unchunked clock therefore made `channel.send` throw, which closed the connection — so a peer that knew of more than ~5 460 logs silently lost the ability to handshake with anyone, with nothing to show for it. The clock is now split into chunks of at most 48 KB: the first travels in the `hello` with `more: true`, the rest follow as `have { have, more }` frames, the last without `more`. The receiver holds its answer back until the clock is whole, since answering a partial clock would push logs the remaining chunks account for; a clock that stops arriving is answered with what came, after the hello timeout. Logs wanted but not held are sent first, because a peer too old to read `have` frames sees only the first chunk, and there a missing "I want this" costs data while a missing "I hold this" only costs duplicates. Unknown fields and unknown frame types were already ignored, so this needed no protocol bump. The same chunking applies to `want`, whose entries are independent requests and so need no `more`.
 - Each side sends what the other lacks for authors in the other's set, in ~64 KB batches with backpressure (`bufferedAmountLowThreshold`).
 - New messages are forwarded to all other connected peers; duplicates (already stored) are not forwarded, which ends flooding loops.
 - Gaps: on receiving seq 10 while holding 5, send `want { have: {author: 5} }` (throttled per peer and author).
@@ -688,6 +689,11 @@ authors while viewed. Blocked authors are purged and refused. This set defines b
 what is stored and which per-author rooms are candidates (§6).
 
 Scaling path: replace full-clock `hello` with SSB-style EBT (delta clocks, per-feed subscriptions).
+Chunking the clock (§7) removed the cliff, not the cost: a handshake still spends ~49 bytes per
+log known, on every connection, so a node holding 100 000 logs sends ~4.8 MB of clock to each
+peer it meets. Delta clocks are what makes that proportional to what changed instead. Note also
+that the social-distance set does not by itself shrink the clock much: follow 23 people who each
+follow 100 and the set is already ~2 300 logs.
 
 ## 8. Cryptography
 
