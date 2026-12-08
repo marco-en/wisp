@@ -14,7 +14,9 @@ import Typography from '@mui/material/Typography';
 import { replyOf } from '../../core/refs.js';
 import { useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
-import { MissingPost, PostCard, PostList, repliesLabel } from '../components/posts.jsx';
+import { PostCard, PostList } from '../components/posts.jsx';
+import { MissingPost, repliesLabel } from '../components/thread.jsx';
+import { Composer } from '../components/Composer.jsx';
 
 const REPLY_PAGE_SIZE = 20;
 
@@ -56,6 +58,12 @@ export function ThreadPage({ author, id }) {
       {ancestors.length > 0 && <PostList entries={ancestors} />}
       {/* No rewisp line here: who passed it on belongs to a feed, and the count is in the card. */}
       <PostCard entry={post} highlight />
+      <Card className="card">
+        <CardContent>
+          {/* Keyed on the post: moving to another thread starts its own draft, not this one's. */}
+          <Composer key={post.id} replyTo={post} embedded />
+        </CardContent>
+      </Card>
       <Typography variant="h2" component="h2" className="section-title" sx={{ pt: 1, px: 0.5 }}>
         {replies.length ? `${repliesLabel(replies.length)} here` : 'Replies'}
       </Typography>

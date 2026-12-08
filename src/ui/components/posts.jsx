@@ -1,10 +1,10 @@
-// Posts: the card for one post, quote cards, placeholders for posts that
-// haven't arrived, and paged lists. The composer is in Composer.jsx.
+// Posts: the card for one post, its actions, and paged lists. The pieces a
+// thread is made of are in thread.jsx, the form that writes in Composer.jsx.
 //
 // Threads (DESIGN.md §4.3): a reply says who it answers, a quote rewisp
 // carries another post, and a rewisp shows the original card under a line
-// saying who passed it on. Release 1 shows all of it; the reply, rewisp and
-// quote buttons come with release 2.
+// saying who passed it on. The reply button opens the composer; the rewisp
+// button offers passing the post on as it is, or with something of your own.
 
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router';
@@ -13,34 +13,30 @@ import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Link from '@mui/material/Link';
+import Menu from '@mui/material/Menu';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutlineOutlined';
 import FavoriteIcon from '@mui/icons-material/Favorite';
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder';
+import FormatQuoteIcon from '@mui/icons-material/FormatQuote';
 import RepeatIcon from '@mui/icons-material/Repeat';
-import { shortId, sortTime } from '../../core/views.js';
+import { sortTime } from '../../core/views.js';
 import { quoteOf, replyOf } from '../../core/refs.js';
 import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useNow } from '../state/useEmitter.js';
-import { useNetworkState } from '../state/network.js';
-import { useWantAuthor } from '../state/refs.jsx';
 import { splitLinks, timeAgo } from '../lib/format.js';
-import { EmptyState, StatusDot } from './common.jsx';
+import { EmptyState } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 import { PostImages } from './PostImages.jsx';
 import { AuthorLink, FollowIfNot, ShortId } from './people.jsx';
+import { ComposerDialog } from './Composer.jsx';
+import { MissingPost, QuoteCard, ReplyLine, RewispLine, postPath, refOf, repliesLabel } from './thread.jsx';
 
 const PAGE_SIZE = 50;
-
-/** The page of a post: its thread. A ref's author names the log to look in. */
-export const postPath = ({ id, author }) => `/p/${author}/${id}`;
-/** The same for a post we hold: its log is the one that signed it. */
-export const refOf = (entry) => ({ id: entry.id, author: entry.msg.author });
-
-export const repliesLabel = (n) => `${n} ${n === 1 ? 'reply' : 'replies'}`;
 
 export function PostCard({ entry, rewispedBy = [], highlight = false }) {
   const views = useViews();
@@ -96,39 +92,67 @@ export function PostCard({ entry, rewispedBy = [], highlight = false }) {
   );
 }
 
-/** Reply, rewisp and like counts. Only the like is a button until release 2. */
+/** Reply, rewisp and like, each with the count this device can see. */
 function PostActions({ entry, author }) {
   const me = useMe();
   const views = useViews();
   const publish = usePublish();
+  const [replying, setReplying] = useState(false);
+  const [quoting, setQuoting] = useState(false);
+  const [menu, setMenu] = useState(null); // the rewisp menu's anchor, while open
   const likers = views.likesOf(entry.id);
   const liked = likers.has(me);
+  const rewispers = views.rewispsOf(entry.id);
+  const rewisped = rewispers.has(me);
   const replies = views.replyCountOf(entry.id);
-  const rewisps = views.rewispsOf(entry.id).size;
-  const muted = { ml: -1, minWidth: 0, color: 'text.secondary' };
+  const action = { ml: -1, minWidth: 0, color: 'text.secondary' };
+
+  const rewisp = () => {
+    setMenu(null);
+    publish('rewisp', { target: refOf(entry), value: !rewisped });
+  };
 
   return (
     <Stack component="footer" direction="row" spacing={1.5} className="post-actions" sx={{ alignItems: 'center' }}>
       <Button
-        component={RouterLink}
-        to={postPath(refOf(entry))}
         className="reply"
-        aria-label={`${repliesLabel(replies)}, open the thread`}
+        aria-label={`Reply (${repliesLabel(replies)} here)`}
         size="small"
         color="inherit"
         startIcon={<ChatBubbleOutlineIcon />}
-        sx={{ ...muted, '&:hover': { color: 'primary.main' } }}
+        onClick={() => setReplying(true)}
+        sx={{ ...action, '&:hover': { color: 'primary.main' } }}
       >
         <span className="reply-count">{replies}</span>
       </Button>
-      {rewisps > 0 && (
-        <Stack direction="row" spacing={0.5} className="rewisp" sx={{ alignItems: 'center', color: 'text.secondary' }}>
-          <RepeatIcon fontSize="small" />
-          <Typography component="span" variant="body2" className="rewisp-count" aria-label={`${rewisps} rewisped this`}>
-            {rewisps}
-          </Typography>
-        </Stack>
-      )}
+      <Button
+        className={rewisped ? 'rewisp on' : 'rewisp'}
+        aria-label={rewisped ? 'Rewisped: pass it on again, undo, or quote' : 'Rewisp, or quote'}
+        aria-pressed={rewisped}
+        size="small"
+        color="inherit"
+        startIcon={<RepeatIcon />}
+        onClick={(event) => setMenu(event.currentTarget)}
+        sx={{ ...action, ml: 0, color: rewisped ? 'rewisp.main' : 'text.secondary', '&:hover': { color: 'rewisp.main' } }}
+      >
+        <span className="rewisp-count">{rewispers.size}</span>
+      </Button>
+      <Menu anchorEl={menu} open={Boolean(menu)} onClose={() => setMenu(null)} className="rewisp-menu">
+        <MenuItem className="do-rewisp" onClick={rewisp}>
+          <RepeatIcon fontSize="small" sx={{ mr: 1 }} />
+          {rewisped ? 'Undo rewisp' : 'Rewisp'}
+        </MenuItem>
+        <MenuItem
+          className="do-quote"
+          onClick={() => {
+            setMenu(null);
+            setQuoting(true);
+          }}
+        >
+          <FormatQuoteIcon fontSize="small" sx={{ mr: 1 }} />
+          Quote
+        </MenuItem>
+      </Menu>
       <Button
         className={liked ? 'like on' : 'like'}
         aria-pressed={liked}
@@ -137,132 +161,13 @@ function PostActions({ entry, author }) {
         color="inherit"
         startIcon={liked ? <FavoriteIcon /> : <FavoriteBorderIcon />}
         onClick={() => publish('like', { target: entry.id, value: !liked })}
-        sx={{ ...muted, ml: 0, color: liked ? 'like.main' : 'text.secondary', '&:hover': { color: 'like.main' } }}
+        sx={{ ...action, ml: 0, color: liked ? 'like.main' : 'text.secondary', '&:hover': { color: 'like.main' } }}
       >
         <span className="like-count">{likers.size}</span>
       </Button>
       <FollowIfNot author={author} size="small" />
-    </Stack>
-  );
-}
-
-/** "Alice rewisped" above a post that is in the feed because someone passed it on. */
-function RewispLine({ persons }) {
-  const me = useMe();
-  const views = useViews();
-  if (!persons.length) return null;
-  const name = (person) => (person === me ? 'You' : views.nameOf(person) ?? shortId(person));
-  const label =
-    persons.length === 1
-      ? `${name(persons[0])} rewisped`
-      : persons.length === 2
-        ? `${name(persons[0])} and ${name(persons[1])} rewisped`
-        : `${name(persons[0])} and ${persons.length - 1} others rewisped`;
-  return (
-    <Stack direction="row" spacing={0.75} className="rewisp-line" sx={{ alignItems: 'center', mb: 0.75, color: 'text.secondary' }}>
-      <RepeatIcon fontSize="small" />
-      <Typography variant="body2" color="text.secondary">
-        {label}
-      </Typography>
-    </Stack>
-  );
-}
-
-/** Who a reply answers. The ref names them, so the parent itself isn't needed. */
-function ReplyLine({ to }) {
-  const views = useViews();
-  const name = views.nameOf(to.author);
-  return (
-    <Typography variant="body2" color="text.secondary" className="reply-line" sx={{ mt: 0.25 }}>
-      Replying to{' '}
-      <Link component={RouterLink} to={postPath(to)} color="inherit" underline="hover">
-        {name ?? shortId(views.personOf(to.author))}
-      </Link>
-    </Typography>
-  );
-}
-
-/** The post a quote rewisp carries, or a placeholder until it arrives. */
-function QuoteCard({ quote }) {
-  const views = useViews();
-  const now = useNow();
-  const post = views.entryOf(quote.id);
-  const frame = {
-    mt: 1,
-    p: 1.25,
-    border: 1,
-    borderColor: 'divider',
-    borderRadius: 2,
-  };
-  if (!post || post.msg.type !== 'post') {
-    return (
-      <Box className="quote missing" sx={frame}>
-        <MissingPost target={quote} />
-      </Box>
-    );
-  }
-  const author = views.authorOf(post);
-  const name = views.nameOf(author);
-  const { body } = post.msg;
-  return (
-    <Box className="quote" sx={frame}>
-      <Stack direction="row" spacing={0.75} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-        <UserAvatar id={author} name={name} size="small" />
-        <AuthorLink id={author} name={name} />
-        <ShortId id={author} />
-        <Link
-          component={RouterLink}
-          to={postPath(quote)}
-          className="time"
-          variant="body2"
-          color="text.secondary"
-          underline="hover"
-          title={new Date(post.msg.ts).toLocaleString()}
-        >
-          · {timeAgo(sortTime(post), now)}
-        </Link>
-      </Stack>
-      {body.text && (
-        <Typography
-          className="post-text"
-          sx={{
-            mt: 0.5,
-            whiteSpace: 'pre-wrap',
-            overflowWrap: 'anywhere',
-            display: '-webkit-box',
-            WebkitLineClamp: 6,
-            WebkitBoxOrient: 'vertical',
-            overflow: 'hidden',
-          }}
-        >
-          {body.text}
-        </Typography>
-      )}
-      {body.images && <PostImages images={body.images} sensitive={body.sensitive === true} />}
-    </Box>
-  );
-}
-
-/**
- * Stands in for a post this device doesn't hold, and asks for its log while it
- * is on screen (DESIGN.md §4.3). A reference to a message that was never
- * written looks exactly like one that hasn't arrived, so this never promises
- * the post exists.
- */
-export function MissingPost({ target, children }) {
-  const views = useViews();
-  const { searching, inRoom } = useNetworkState();
-  useWantAuthor(target.author);
-  const looking = searching && inRoom(views.personOf(target.author));
-  return (
-    <Stack direction="row" spacing={1} className="missing-post" sx={{ alignItems: 'center' }}>
-      {looking && <StatusDot state="connecting" />}
-      <Typography variant="body2" color="text.secondary">
-        {children ??
-          (looking
-            ? 'Looking for this post. It appears here as soon as someone who has it is online.'
-            : 'This post hasn’t reached this device yet.')}
-      </Typography>
+      {replying && <ComposerDialog replyTo={entry} onClose={() => setReplying(false)} />}
+      {quoting && <ComposerDialog quote={entry} onClose={() => setQuoting(false)} />}
     </Stack>
   );
 }

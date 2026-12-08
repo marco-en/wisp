@@ -95,10 +95,13 @@ const reply = (parent, root = parent) => ({ parent, root });
 
 test('replies are grouped by the message they answer, and counted apart from posts', async () => {
   const { alice, bob, carol, store, pub } = await setup();
-  const post = await pub(alice, 'post', { text: 'what do you think?' });
-  const first = await pub(bob, 'post', { text: 'good', reply: reply(ref(post, alice)) }, { ts: post.msg.ts + 1 });
-  const second = await pub(carol, 'post', { text: 'bad', reply: reply(ref(post, alice)) }, { ts: post.msg.ts + 2 });
-  const nested = await pub(alice, 'post', { text: 'why?', reply: { parent: ref(second, carol), root: ref(post, alice) } });
+  // Timestamps are spaced and in the past: sortTime clamps a message to when it
+  // was received, so two replies published in the same millisecond would tie.
+  const now = Date.now();
+  const post = await pub(alice, 'post', { text: 'what do you think?' }, { ts: now - 4000 });
+  const first = await pub(bob, 'post', { text: 'good', reply: reply(ref(post, alice)) }, { ts: now - 3000 });
+  const second = await pub(carol, 'post', { text: 'bad', reply: reply(ref(post, alice)) }, { ts: now - 2000 });
+  const nested = await pub(alice, 'post', { text: 'why?', reply: { parent: ref(second, carol), root: ref(post, alice) } }, { ts: now - 1000 });
 
   const v = buildViews(store, alice.id);
   assert.deepEqual(
@@ -123,6 +126,27 @@ test('replies are grouped by the message they answer, and counted apart from pos
   assert.equal(v.posts.length, 4, 'every post, replies included');
   assert.equal(v.entryOf(first.id).msg.body.text, 'good');
   assert.equal(v.entryOf('nothing'), null);
+});
+
+test('the refs a new reply carries name the parent and the thread root', async () => {
+  const { alice, bob, carol, store, pub } = await setup();
+  const post = await pub(alice, 'post', { text: 'what do you think?' });
+  const answer = await pub(bob, 'post', { text: 'good', reply: reply(ref(post, alice)) });
+  const v = buildViews(store, carol.id);
+
+  // Replying to a top-level post: it is both the parent and the root.
+  const toPost = v.replyRefsTo(v.entryOf(post.id));
+  assert.deepEqual(toPost, { parent: ref(post, alice), root: ref(post, alice) });
+
+  // Replying to a reply: the parent is the reply, the root the post it hangs under.
+  const toReply = v.replyRefsTo(v.entryOf(answer.id));
+  assert.deepEqual(toReply, { parent: ref(answer, bob), root: ref(post, alice) });
+
+  // A root we don't hold: the claim the parent passes on is carried along.
+  const absent = { id: 'M'.repeat(43), author: alice.author };
+  const orphan = await pub(carol, 'post', { text: 'answering what we lack', reply: { parent: absent, root: absent } });
+  const after = buildViews(store, carol.id);
+  assert.deepEqual(after.replyRefsTo(after.entryOf(orphan.id)), { parent: ref(orphan, carol), root: absent });
 });
 
 test('a reply whose parent is missing keeps the root it claims', async () => {

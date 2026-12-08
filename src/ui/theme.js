@@ -17,6 +17,7 @@ export const theme = createTheme({
         warning: { main: '#d97706' },
         error: { main: '#dc2626' },
         like: { main: '#e11d48', contrastText: '#ffffff' },
+        rewisp: { main: '#16a34a', contrastText: '#ffffff' },
         background: { default: '#f6f7f9', paper: '#ffffff' },
         text: { primary: '#16181d', secondary: '#5f6672' },
         divider: '#e2e5ea',
@@ -26,6 +27,7 @@ export const theme = createTheme({
       palette: {
         primary: { main: '#818cf8' },
         like: { main: '#fb7185', contrastText: '#0f1115' },
+        rewisp: { main: '#4ade80', contrastText: '#0f1115' },
         background: { default: '#0f1115', paper: '#171a20' },
         text: { primary: '#e8eaed', secondary: '#9aa1ad' },
         divider: '#2a2f38',

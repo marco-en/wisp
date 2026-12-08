@@ -240,6 +240,19 @@ export function buildViews(store, me) {
     },
     /** People whose latest rewisp of a message is on. */
     rewispsOf: (messageId) => rewisps.get(messageId) ?? EMPTY_SET,
+    /**
+     * The refs a reply to this entry carries: the entry as parent, and the
+     * first post of its thread as root — verified where we hold the chain, and
+     * otherwise the claim the parent passes on. `author` is the log each lives
+     * in, which is what makes it findable (§4.3).
+     */
+    replyRefsTo: (entry) => {
+      const parent = { id: entry.id, author: entry.msg.author };
+      const reply = replyOf(entry.msg);
+      if (!reply) return { parent, root: parent };
+      const root = entries.get(threadRootId(entry));
+      return { parent, root: root ? { id: root.id, author: root.msg.author } : reply.root };
+    },
     /** The post a quote rewisp carries, if this device holds it. */
     quotedBy: (entry) => {
       const quote = quoteOf(entry.msg);

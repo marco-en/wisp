@@ -273,6 +273,11 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
     const draftsReady = (u, n) =>
       u.page.waitFor(`document.querySelectorAll('.composer .draft-image[data-status="ready"]').length === ${n}`, { message: `${n} images prepared`, timeout: 30_000 });
     const draftSrcs = (u) => u.page.evaluate(`[...document.querySelectorAll('.composer .draft-image img')].map((i) => i.src)`);
+    /** Bring a post into view: its images only load once it comes near the screen. */
+    const scrollTo = async (u, text) => {
+      await u.page.waitFor(u.postExpr(text), { message: `the post "${text}"`, timeout: 20_000 });
+      await u.page.evaluate(u.postExpr(text, `.scrollIntoView({ block: 'center' })`));
+    };
     const postLoaded = (u, text, n) =>
       u.postExpr(text, `?.querySelectorAll('.post-image img[src^="blob:"]')`) +
       ` && [...${u.postExpr(text, `.querySelectorAll('.post-image img[src^="blob:"]')`)}].filter((i) => i.complete && i.naturalWidth > 0).length === ${n}`;
@@ -287,7 +292,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       ]);
       await paste(alice, [[800, 800, 280]]);
       await draftsReady(alice, 3);
-      await alice.page.waitFor(`/this post adds \\d/.test(document.querySelector('.composer .image-total')?.textContent)`, { message: 'running total' });
+      await alice.page.waitFor(`/this one adds \\d/.test(document.querySelector('.composer .image-total')?.textContent)`, { message: 'running total' });
 
       await alice.click('.composer .draft-image .alt-button');
       await alice.page.waitFor(`document.querySelector('.alt-dialog textarea[name=alt]')`, { message: 'alt dialog' });
@@ -347,8 +352,9 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alice.page.waitFor(`!document.querySelector('.composer .draft-images')`, { message: 'draft empty' });
     });
 
-    // Threads (DESIGN.md §4.3). Release 1 only shows them, so Carol writes
-    // the replies, rewisps and quotes from her scripted page.
+    // Threads (DESIGN.md §4.3). These steps check what arrives from elsewhere,
+    // so Carol writes from her scripted page; the ones further down write from
+    // the real buttons instead.
     let alicePostId;
 
     await step("a reply reaches the post it answers, and the thread page shows both", async () => {
@@ -361,7 +367,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
         timeout: 20_000,
       });
 
-      await alice.page.evaluate(alice.postExpr('Hello from Alice! 👋', `.querySelector('.reply').click()`));
+      await alice.page.evaluate(alice.postExpr('Hello from Alice! 👋', `.querySelector('.time').click()`)); // the time is the link to the thread
       await alice.page.waitFor(`location.hash.startsWith('#/p/')`, { message: 'thread page open' });
       await alice.page.waitFor(alice.postExpr('Replying from Carol', `?.querySelector('.reply-line')?.textContent === 'Replying to Alice'`), {
         message: 'the reply, saying who it answers',
@@ -422,6 +428,112 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       }
       await bob.click('.person-tabs .tab-replies');
       await bob.page.waitFor(bob.postExpr('Replying from Carol'), { message: 'the reply under Replies' });
+    });
+
+    // The buttons that write them (DESIGN.md §4.3): the reply box under a
+    // thread, the reply dialog on a feed card, and the rewisp menu.
+    await step('the box under a thread writes a reply, and it reaches the others', async () => {
+      await alice.page.bringToFront();
+      await alice.go(`#/p/${aliceId}/${alicePostId}`);
+      await alice.page.waitFor(`document.querySelector('.composer textarea')`, { message: 'the reply box under the post' });
+      await alice.fill('.composer textarea', 'Answering my own post');
+      await alice.click('.composer button[type=submit]');
+      await alice.page.waitFor(alice.postExpr('Answering my own post', `?.querySelector('.reply-line')?.textContent === 'Replying to Alice'`), {
+        message: 'the reply, under the post it answers',
+      });
+      await alice.page.waitFor(`document.querySelector('.post.current .reply-count')?.textContent === '2'`, { message: "carol's reply and alice's" });
+      await alice.page.waitFor(`document.querySelector('.composer textarea').value === ''`, { message: 'the box is empty again' });
+
+      await bob.page.bringToFront();
+      await bob.go(`#/p/${aliceId}/${alicePostId}`);
+      await bob.page.waitFor(bob.postExpr('Answering my own post'), { message: "alice's reply at bob", timeout: 20_000 });
+    });
+
+    await step('the reply button on a feed card opens the composer', async () => {
+      await bob.go('#/everyone');
+      await bob.page.waitFor(bob.postExpr('Hello from Alice! 👋', `?.querySelector('.reply')`), { message: 'the reply button' });
+      await bob.page.evaluate(bob.postExpr('Hello from Alice! 👋', `.querySelector('.reply').click()`));
+      await bob.page.waitFor(`document.querySelector('.composer-dialog .composer textarea')`, { message: 'the reply dialog' });
+      // What you are answering is in the dialog, so you can read it while you write.
+      await bob.page.waitFor(`document.querySelector('.composer-dialog .parent .post-text')?.textContent === 'Hello from Alice! 👋'`, {
+        message: 'the post being answered',
+      });
+      await bob.fill('.composer-dialog .composer textarea', 'Replying from Bob');
+      if (screenshotDir) await new Promise((r) => setTimeout(r, 400)); // let the dialog settle
+      await shot(bob.page, '06c-reply');
+      await bob.click('.composer-dialog .composer button[type=submit]');
+      await bob.page.waitFor(`!document.querySelector('.composer-dialog')`, { message: 'the dialog closes once it is published' });
+      await bob.page.waitFor(bob.postExpr('Hello from Alice! 👋', `?.querySelector('.reply-count')?.textContent === '3'`), {
+        message: 'his reply counted on the post',
+      });
+      // Published text is gone for good: the dialog and the box under the
+      // thread share one draft, so what was sent must not come back there.
+      await bob.go(`#/p/${aliceId}/${alicePostId}`);
+      await bob.page.waitFor(`document.querySelector('.composer textarea')?.value === ''`, { message: 'the thread box is empty' });
+      await alice.page.bringToFront();
+      await alice.go(`#/p/${aliceId}/${alicePostId}`);
+      await alice.page.waitFor(alice.postExpr('Replying from Bob'), { message: "bob's reply at alice", timeout: 20_000 });
+    });
+
+    await step('the rewisp button passes a post on, and the menu takes it back', async () => {
+      await bob.page.bringToFront();
+      await bob.go('#/home');
+      await post(bob, 'Something worth passing on');
+
+      await alice.page.bringToFront();
+      await alice.go('#/everyone');
+      await alice.page.waitFor(alice.postExpr('Something worth passing on'), { message: "bob's post at alice", timeout: 20_000 });
+      await alice.page.evaluate(alice.postExpr('Something worth passing on', `.querySelector('.rewisp').click()`));
+      await alice.page.waitFor(`document.querySelector('.rewisp-menu .do-rewisp')?.textContent === 'Rewisp'`, { message: 'the rewisp menu' });
+      if (screenshotDir) await new Promise((r) => setTimeout(r, 400)); // let the menu settle
+      await shot(alice.page, '06d-rewisp');
+      await alice.click('.rewisp-menu .do-rewisp');
+      await alice.page.waitFor(
+        alice.postExpr('Something worth passing on', `?.querySelector('.rewisp[aria-pressed=true] .rewisp-count')?.textContent === '1'`),
+        { message: 'the post is marked as passed on' },
+      );
+      await bob.page.bringToFront();
+      await bob.page.waitFor(bob.postExpr('Something worth passing on', `?.querySelector('.rewisp-count')?.textContent === '1'`), {
+        message: 'the rewisp at bob',
+        timeout: 20_000,
+      });
+
+      // Undoing it is a second rewisp saying false: the count goes back down.
+      await alice.page.bringToFront();
+      await alice.page.evaluate(alice.postExpr('Something worth passing on', `.querySelector('.rewisp').click()`));
+      await alice.page.waitFor(`document.querySelector('.rewisp-menu .do-rewisp')?.textContent === 'Undo rewisp'`, { message: 'the menu offers undoing' });
+      await alice.click('.rewisp-menu .do-rewisp');
+      await alice.page.waitFor(alice.postExpr('Something worth passing on', `?.querySelector('.rewisp[aria-pressed=false] .rewisp-count')?.textContent === '0'`), {
+        message: 'passed on no longer',
+      });
+      await bob.page.bringToFront();
+      await bob.page.waitFor(bob.postExpr('Something worth passing on', `?.querySelector('.rewisp-count')?.textContent === '0'`), {
+        message: 'the undo at bob',
+        timeout: 20_000,
+      });
+    });
+
+    await step('Quote in the rewisp menu writes a post carrying the other one', async () => {
+      await alice.page.bringToFront();
+      await alice.page.evaluate(alice.postExpr('Something worth passing on', `.querySelector('.rewisp').click()`));
+      await alice.page.waitFor(`document.querySelector('.rewisp-menu .do-quote')`, { message: 'Quote in the menu' });
+      await alice.click('.rewisp-menu .do-quote');
+      await alice.page.waitFor(`document.querySelector('.composer-dialog .composer textarea')`, { message: 'the quote dialog' });
+      await alice.page.waitFor(`document.querySelector('.composer-dialog .quote .post-text')?.textContent === 'Something worth passing on'`, {
+        message: 'the post it will carry',
+      });
+      await alice.fill('.composer-dialog .composer textarea', 'Bob is right:');
+      await alice.click('.composer-dialog .composer button[type=submit]');
+      await alice.page.waitFor(`!document.querySelector('.composer-dialog')`, { message: 'the dialog closes once it is published' });
+      await alice.page.waitFor(alice.postExpr('Bob is right:', `?.querySelector('.quote .post-text')?.textContent === 'Something worth passing on'`), {
+        message: 'her own post, carrying his',
+      });
+      await bob.page.bringToFront();
+      await bob.go('#/everyone');
+      await bob.page.waitFor(bob.postExpr('Bob is right:', `?.querySelector('.quote .post-text')?.textContent === 'Something worth passing on'`), {
+        message: 'the quote at bob',
+        timeout: 20_000,
+      });
     });
 
     await step('a second tab with the same profile is refused', async () => {
@@ -543,6 +655,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       if ((await alice2.text('.full-id')) !== aliceId) throw new Error('restored a different id');
       await alice2.page.waitFor(`document.querySelector('.backup-status')?.textContent.includes('up to date')`, { message: 'the restored backup counts' });
       await alice2.page.bringToFront();
+      await scrollTo(alice2, 'Photos from Alice'); // images load when a post comes near the screen
       await alice2.page.waitFor(postLoaded(alice2, 'Photos from Alice', 3), { message: 'own images after restore', timeout: 20_000 });
     });
 

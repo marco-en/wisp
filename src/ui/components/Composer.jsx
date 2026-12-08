@@ -1,9 +1,12 @@
-// New post form: text plus up to 4 images (DESIGN.md §4.2).
+// The form for writing: a new post, a reply, or a quote rewisp (DESIGN.md
+// §4.2, §4.3). The same component in all three; what changes is the message it
+// publishes, the draft it keeps, and what it shows above the text.
 //
 // Images come from the attach button, a paste, or a drop on the form. Each is
 // resized and re-encoded on this device (src/ui/lib/images.js) before it can
 // be posted; the original file never leaves it. The text and the attached
-// images are kept while you visit other sections.
+// images are kept per draft while you visit other sections, or close the
+// dialog.
 
 import { useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
@@ -35,6 +38,7 @@ import { useToast } from '../state/toast.jsx';
 import { usePersistentState } from '../state/usePersistentState.js';
 import { draftImages, useDraftImages } from '../state/draftImages.js';
 import { imageEntry, preparedBytes, prepareImage } from '../lib/images.js';
+import { QuoteCard, refOf } from './thread.jsx';
 
 const COUNTER_FROM = 500; // show characters left once fewer than this remain
 const ENVELOPE_BYTES = 400; // author, seq, prev, ts, type and signature around the body
@@ -55,13 +59,25 @@ function useOwnImageBytes() {
   }, [views, me]);
 }
 
-export function Composer() {
+/**
+ * @param {object}   [options]
+ * @param {object}   [options.replyTo]   the entry being answered: publishes a reply
+ * @param {object}   [options.quote]     the entry to carry along: publishes a quote rewisp
+ * @param {Function} [options.onDone]    called once something was published
+ * @param {boolean}  [options.embedded]  inside a card or dialog of its own: no card here
+ * @param {boolean}  [options.focus]     take the caret on mount: for a dialog, which was asked for
+ */
+export function Composer({ replyTo = null, quote = null, onDone, embedded = false, focus = false }) {
   const { blobs } = useServices();
+  const views = useViews();
   const publish = usePublish();
   const toast = useToast();
-  const [text, setText] = usePersistentState('draft:post', '');
-  const [sensitive, setSensitive] = usePersistentState('draft:sensitive', false);
-  const items = useDraftImages();
+  const kind = replyTo ? 'reply' : quote ? 'quote' : 'post';
+  const draftKey = replyTo || quote ? `${kind}:${(replyTo ?? quote).id}` : 'post';
+  const draft = draftImages(draftKey);
+  const [text, setText] = usePersistentState(`draft:${draftKey}`, '');
+  const [sensitive, setSensitive] = usePersistentState(`draft:sensitive:${draftKey}`, false);
+  const items = useDraftImages(draftKey);
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [altFor, setAltFor] = useState(null); // id of the image whose description is being edited
@@ -77,25 +93,25 @@ export function Composer() {
     const files = [...fileList];
     const images = files.filter((file) => file.type.startsWith('image/'));
     if (images.length < files.length) toast('Only images can be attached.', 'warning');
-    const room = LIMITS.images - draftImages.get().length;
+    const room = LIMITS.images - draft.get().length;
     if (images.length > room) toast(`Up to ${LIMITS.images} images per post.`, 'warning');
     for (const file of images.slice(0, Math.max(0, room))) {
       const id = randomId(8);
-      draftImages.add({ id, name: file.name, isGif: file.type === 'image/gif', status: 'processing', prepared: null, previewUrl: null, alt: '' });
+      draft.add({ id, name: file.name, isGif: file.type === 'image/gif', status: 'processing', prepared: null, previewUrl: null, alt: '' });
       prepareImage(file).then(
         (prepared) => {
-          const others = draftImages.get().filter((item) => item.id !== id);
-          if (others.length === draftImages.get().length) return; // removed while it was encoding
+          const others = draft.get().filter((item) => item.id !== id);
+          if (others.length === draft.get().length) return; // removed while it was encoding
           if (others.some((item) => item.prepared?.display.hash === prepared.display.hash)) {
-            draftImages.remove(id);
+            draft.remove(id);
             toast('This image is already attached.', 'warning');
             return;
           }
           const previewUrl = URL.createObjectURL(new Blob([prepared.display.bytes], { type: prepared.display.type }));
-          draftImages.update(id, { status: 'ready', prepared, previewUrl });
+          draft.update(id, { status: 'ready', prepared, previewUrl });
         },
         (err) => {
-          draftImages.remove(id);
+          draft.remove(id);
           toast(`${file.name || 'Image'}: ${err.message}`, 'error');
         },
       );
@@ -105,7 +121,7 @@ export function Composer() {
   const submit = async (event) => {
     event.preventDefault();
     if (!canPost) return;
-    const attached = draftImages.get();
+    const attached = draft.get();
     const body = {};
     const trimmed = text.trim();
     if (trimmed) body.text = trimmed;
@@ -113,6 +129,10 @@ export function Composer() {
       body.images = attached.map((item) => imageEntry(item.prepared, item.alt));
       if (sensitive) body.sensitive = true;
     }
+    // Each reference costs about 240 bytes of the 16 KB a message may take
+    // (§4.3), so it goes in before the size is checked.
+    if (replyTo) body.reply = views.replyRefsTo(replyTo);
+    if (quote) body.quote = refOf(quote);
     if (utf8(canonicalize(body)).length + ENVELOPE_BYTES > MAX_MESSAGE_BYTES) {
       toast('Too long to post with these images: shorten the text or the image descriptions.', 'error');
       return;
@@ -127,7 +147,8 @@ export function Composer() {
       if (await publish('post', body)) {
         setText('');
         setSensitive(false);
-        draftImages.clear();
+        draft.clear();
+        onDone?.();
       }
     } catch (err) {
       toast(`Could not save the images: ${err.message}`, 'error');
@@ -149,111 +170,131 @@ export function Composer() {
   };
 
   const altItem = items.find((item) => item.id === altFor);
+  const label = { post: 'New post', reply: 'Reply', quote: 'Quote' }[kind];
+  const placeholder = {
+    post: "What's on your mind?",
+    reply: 'Write a reply',
+    quote: 'Add something of your own',
+  }[kind];
 
-  return (
-    <Card
+  const form = (
+    <Box
       component="form"
-      className="card composer"
+      className={embedded ? 'composer embedded' : 'composer'}
       onSubmit={submit}
       onDragOver={onDragOver}
       onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget) && setDragging(false)}
       onDrop={onDrop}
-      sx={dragging ? { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 } : undefined}
+      sx={dragging ? { outline: 2, outlineColor: 'primary.main', outlineOffset: 2, borderRadius: 1 } : undefined}
     >
-      <CardContent>
-        <TextField
-          name="text"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onPaste={(event) => {
-            const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
-            if (!files.length) return;
+      {replyTo && (
+        <Typography variant="body2" color="text.secondary" className="replying-to" sx={{ mb: 0.5 }}>
+          Replying to {views.nameOf(views.authorOf(replyTo)) ?? 'them'}
+        </Typography>
+      )}
+      <TextField
+        name="text"
+        value={text}
+        autoFocus={focus}
+        onChange={(event) => setText(event.target.value)}
+        onPaste={(event) => {
+          const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+          if (!files.length) return;
+          event.preventDefault();
+          addFiles(files);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
-            addFiles(files);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              event.currentTarget.closest('form').requestSubmit();
-            }
-          }}
-          placeholder="What's on your mind?"
-          multiline
-          minRows={3}
-          fullWidth
-          variant="standard"
-          slotProps={{
-            htmlInput: { maxLength: LIMITS.postLength, 'aria-label': 'New post' },
-            input: { disableUnderline: true, sx: { fontSize: '1.05rem' } },
+            event.currentTarget.closest('form').requestSubmit();
+          }
+        }}
+        placeholder={placeholder}
+        multiline
+        minRows={3}
+        fullWidth
+        variant="standard"
+        slotProps={{
+          htmlInput: { maxLength: LIMITS.postLength, 'aria-label': label },
+          input: { disableUnderline: true, sx: { fontSize: '1.05rem' } },
+        }}
+      />
+      {quote && <QuoteCard quote={refOf(quote)} />}
+
+      {items.length > 0 && (
+        <Box className="draft-images" sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 1, mt: 1 }}>
+          {items.map((item, i) => (
+            <DraftImage key={item.id} draft={draft} item={item} index={i} count={items.length} onAlt={() => setAltFor(item.id)} />
+          ))}
+        </Box>
+      )}
+      {items.some((item) => item.isGif) && (
+        <Typography variant="caption" color="text.secondary" component="p" className="gif-note" sx={{ mt: 0.5 }}>
+          GIFs are posted as a still picture: only the first frame.
+        </Typography>
+      )}
+
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', borderTop: 1, borderColor: 'divider', pt: 1, mt: 1 }}>
+        <Tooltip title="Add images (or paste, or drop them here)">
+          <span>
+            <IconButton aria-label="Add images" className="attach" onClick={() => fileInput.current.click()} disabled={items.length >= LIMITS.images} sx={{ ml: -1 }}>
+              <AddPhotoAlternateOutlinedIcon />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          className="image-input"
+          onChange={(event) => {
+            addFiles(event.target.files);
+            event.target.value = '';
           }}
         />
-
         {items.length > 0 && (
-          <Box className="draft-images" sx={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 1, mt: 1 }}>
-            {items.map((item, i) => (
-              <DraftImage key={item.id} item={item} index={i} count={items.length} onAlt={() => setAltFor(item.id)} />
-            ))}
-          </Box>
-        )}
-        {items.some((item) => item.isGif) && (
-          <Typography variant="caption" color="text.secondary" component="p" className="gif-note" sx={{ mt: 0.5 }}>
-            GIFs are posted as a still picture: only the first frame.
-          </Typography>
-        )}
-
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', borderTop: 1, borderColor: 'divider', pt: 1, mt: 1 }}>
-          <Tooltip title="Add images (or paste, or drop them here)">
-            <span>
-              <IconButton aria-label="Add images" className="attach" onClick={() => fileInput.current.click()} disabled={items.length >= LIMITS.images} sx={{ ml: -1 }}>
-                <AddPhotoAlternateOutlinedIcon />
-              </IconButton>
-            </span>
-          </Tooltip>
-          <input
-            ref={fileInput}
-            type="file"
-            accept="image/*"
-            multiple
-            hidden
-            className="image-input"
-            onChange={(event) => {
-              addFiles(event.target.files);
-              event.target.value = '';
-            }}
-          />
-          {items.length > 0 && (
-            <Button
-              size="small"
-              className="sensitive-toggle"
-              aria-pressed={sensitive}
-              color={sensitive ? 'warning' : 'inherit'}
-              variant={sensitive ? 'contained' : 'text'}
-              startIcon={<VisibilityOffOutlinedIcon />}
-              onClick={() => setSensitive(!sensitive)}
-              sx={sensitive ? undefined : { color: 'text.secondary' }}
-            >
-              Sensitive
-            </Button>
-          )}
-          <Typography variant="caption" color="text.secondary" className="image-total" sx={{ mr: 'auto', display: { xs: 'none', sm: 'block' } }}>
-            {ownBytes + draftBytes > 0
-              ? `Your images: ${megabytes(ownBytes)}${draftBytes ? ` · this post adds ${megabytes(draftBytes)}` : ''}`
-              : 'Ctrl/⌘ + Enter to post'}
-          </Typography>
-          <Typography variant="body2" color="warning.main" className="counter" sx={{ ml: 'auto' }}>
-            {left < COUNTER_FROM ? left : ''}
-          </Typography>
-          <Button type="submit" variant="contained" disabled={!canPost}>
-            {processing ? 'Preparing…' : 'Post'}
+          <Button
+            size="small"
+            className="sensitive-toggle"
+            aria-pressed={sensitive}
+            color={sensitive ? 'warning' : 'inherit'}
+            variant={sensitive ? 'contained' : 'text'}
+            startIcon={<VisibilityOffOutlinedIcon />}
+            onClick={() => setSensitive(!sensitive)}
+            sx={sensitive ? undefined : { color: 'text.secondary' }}
+          >
+            Sensitive
           </Button>
-        </Stack>
-      </CardContent>
-      {altItem && <AltDialog item={altItem} onClose={() => setAltFor(null)} />}
+        )}
+        <Typography variant="caption" color="text.secondary" className="image-total" sx={{ mr: 'auto', display: { xs: 'none', sm: 'block' } }}>
+          {ownBytes + draftBytes > 0
+            ? `Your images: ${megabytes(ownBytes)}${draftBytes ? ` · this one adds ${megabytes(draftBytes)}` : ''}`
+            : 'Ctrl/⌘ + Enter to send'}
+        </Typography>
+        <Typography variant="body2" color="warning.main" className="counter" sx={{ ml: 'auto' }}>
+          {left < COUNTER_FROM ? left : ''}
+        </Typography>
+        <Button type="submit" variant="contained" className="submit" disabled={!canPost}>
+          {processing ? 'Preparing…' : { post: 'Post', reply: 'Reply', quote: 'Rewisp' }[kind]}
+        </Button>
+      </Stack>
+      {altItem && <AltDialog draft={draft} item={altItem} onClose={() => setAltFor(null)} />}
+    </Box>
+  );
+
+  // In a dialog the paper around it is the card already.
+  return embedded ? (
+    form
+  ) : (
+    <Card className="card">
+      <CardContent>{form}</CardContent>
     </Card>
   );
 }
 
-function DraftImage({ item, index, count, onAlt }) {
+function DraftImage({ draft, item, index, count, onAlt }) {
   const label = `image ${index + 1}`;
   const overlay = { bgcolor: 'rgba(0, 0, 0, 0.6)', color: '#fff', '&:hover': { bgcolor: 'rgba(0, 0, 0, 0.8)' } };
   return (
@@ -269,7 +310,7 @@ function DraftImage({ item, index, count, onAlt }) {
           <CircularProgress size={24} />
         </Box>
       )}
-      <IconButton size="small" aria-label={`Remove ${label}`} className="remove" onClick={() => draftImages.remove(item.id)} sx={{ position: 'absolute', top: 4, right: 4, p: 0.25, ...overlay }}>
+      <IconButton size="small" aria-label={`Remove ${label}`} className="remove" onClick={() => draft.remove(item.id)} sx={{ position: 'absolute', top: 4, right: 4, p: 0.25, ...overlay }}>
         <CloseIcon fontSize="small" />
       </IconButton>
       {item.status === 'ready' && (
@@ -279,12 +320,12 @@ function DraftImage({ item, index, count, onAlt }) {
           </Button>
           <Box sx={{ ml: 'auto', display: 'flex', gap: 0.25 }}>
             {index > 0 && (
-              <IconButton size="small" aria-label={`Move ${label} earlier`} onClick={() => draftImages.move(item.id, -1)} sx={{ p: 0.1, ...overlay }}>
+              <IconButton size="small" aria-label={`Move ${label} earlier`} onClick={() => draft.move(item.id, -1)} sx={{ p: 0.1, ...overlay }}>
                 <ChevronLeftIcon fontSize="small" />
               </IconButton>
             )}
             {index < count - 1 && (
-              <IconButton size="small" aria-label={`Move ${label} later`} onClick={() => draftImages.move(item.id, 1)} sx={{ p: 0.1, ...overlay }}>
+              <IconButton size="small" aria-label={`Move ${label} later`} onClick={() => draft.move(item.id, 1)} sx={{ p: 0.1, ...overlay }}>
                 <ChevronRightIcon fontSize="small" />
               </IconButton>
             )}
@@ -295,13 +336,13 @@ function DraftImage({ item, index, count, onAlt }) {
   );
 }
 
-function AltDialog({ item, onClose }) {
+function AltDialog({ draft, item, onClose }) {
   const [alt, setAlt] = useState(item.alt);
   const save = (event) => {
     event.preventDefault();
     event.stopPropagation(); // the dialog is a portal: React would bubble this submit to the composer's form
 
-    draftImages.update(item.id, { alt: alt.trim() });
+    draft.update(item.id, { alt: alt.trim() });
     onClose();
   };
   return (
@@ -330,6 +371,23 @@ function AltDialog({ item, onClose }) {
           Save
         </Button>
       </DialogActions>
+    </Dialog>
+  );
+}
+
+/**
+ * The composer in a dialog: replying to a post from a feed, or passing one on
+ * with something of your own (DESIGN.md §4.3). What you are answering is shown
+ * above the box, so you can see it while the feed is behind the dialog.
+ */
+export function ComposerDialog({ replyTo = null, quote = null, onClose }) {
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm" className="composer-dialog">
+      <DialogTitle>{replyTo ? 'Reply' : 'Rewisp with a comment'}</DialogTitle>
+      <DialogContent>
+        {replyTo && <QuoteCard quote={refOf(replyTo)} className="parent" />}
+        <Composer replyTo={replyTo} quote={quote} onDone={onClose} embedded focus />
+      </DialogContent>
     </Dialog>
   );
 }

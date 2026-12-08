@@ -18,7 +18,8 @@ import { plural } from '../lib/format.js';
 import { IdLine, StatusDot } from '../components/common.jsx';
 import { UserAvatar } from '../components/UserAvatar.jsx';
 import { DisplayName, FollowButton } from '../components/people.jsx';
-import { FeedList, PostList, repliesLabel } from '../components/posts.jsx';
+import { FeedList, PostList } from '../components/posts.jsx';
+import { repliesLabel } from '../components/thread.jsx';
 
 export function PersonPage({ author }) {
   const { store, rooms } = useServices();

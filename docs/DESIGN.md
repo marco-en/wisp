@@ -1,6 +1,6 @@
 # Wisp — Design
 
-Status: draft · Last updated: 2026-12-07
+Status: draft · Last updated: 2026-12-08
 
 A serverless social network that runs entirely in the browser. Peers connect over
 WebRTC, store data in IndexedDB, and sign (and where needed, encrypt) everything
@@ -321,15 +321,16 @@ posted; the original file never leaves the device.
 - **Placeholder**: 32 px on the long side (16 px if needed), at most 1000 base64url chars.
 - **Animated GIFs** are posted as their first frame; the composer says so.
 - Up to 4 images, reorderable; the same image twice is refused. Each can get a description (alt text, ≤ 420 chars). A Sensitive toggle appears once an image is attached.
-- The composer shows how much your own images take ("Your images: 12.4 MB · this post adds 0.6 MB"), so posting stays a choice. Own images are never evicted from the cache (§9).
+- The composer shows how much your own images take ("Your images: 12.4 MB · this one adds 0.6 MB"), so posting stays a choice. Own images are never evicted from the cache (§9).
 - Before publishing: if the signed post would exceed 16 KB (long text plus long descriptions), it is refused with a message; otherwise the blobs are stored first, then the post is published, so peers that see it can fetch the images at once.
-- Text, the Sensitive choice and the prepared images survive moving between sections, not a reload.
+- Text, the Sensitive choice and the prepared images survive moving between sections, not a reload. The same form writes replies and quote rewisps (§4.3), in a dialog or under a thread, each with a draft of its own.
 
 ### 4.3 Replies, rewisps and quotes
 
-*Ships in two releases like images (§4). **Release 1 is built**: every client accepts,
-stores, replicates and shows replies, rewisps and quotes. Release 2 adds the buttons that
-write them. Parameters are marked* as built *where they differ from or refine the plan.*
+*Shipped in two releases like images (§4). **Both are built**: release 1 made every
+client accept, store, replicate and show replies, rewisps and quotes; release 2 added the
+buttons that write them. Parameters are marked* as built *where they differ from or refine
+the plan.*
 
 A **reply** is a post with a parent. A **rewisp** passes someone's post on to your
 followers unchanged (a retweet). A **quote rewisp** is a post of your own that carries
@@ -396,6 +397,13 @@ passed on, so nobody can swap it.
   is ignored once that message is held; while the target is missing, nothing is assumed.
 - **A quote never renders its own quote.** One level only, so a chain of quotes can't
   make one card fetch a tree of posts.
+- **What a writer puts in the refs.** `parent` is the post being answered. `root` is the
+  thread root this device has verified by walking the chain, not the one the parent
+  claims; only when the chain is incomplete is the parent's claim passed on unchanged
+  (`views.replyRefsTo`). Answering a top-level post makes parent and root the same ref.
+  So a client that is told a false root does not repeat it once it can see better, and a
+  reply written from a page with a gap above it still lands in the right thread for
+  everyone who holds more.
 - **Thread grouping prefers what it can verify.** Replies are grouped by `reply.root`, but
   once the parent is held the parent's own root wins: a reply that claims a false root is
   moved to the thread it really belongs to as soon as the chain arrives. A reply whose
@@ -479,19 +487,24 @@ says so ("3 replies here"). Two extensions are planned for when the social-dista
 - `personFeed(person)` builds the same items for a person's page: their top-level posts
   and what they passed on.
 
-**The interface.** Release 1 shows all of it; nothing here writes a message yet.
+**The interface.**
 
-- The post card carries a reply count beside the like, and a rewisp count once anyone has
-  passed the post on. The reply count opens the thread; so does the post's time. In
-  release 2 these become the buttons that write: the rewisp one toggles, and a menu on it
-  offers Quote, which opens the composer with the post attached.
+- The post card carries three buttons with the counts this device can see: reply, rewisp
+  and like. Reply opens the composer in a dialog with the post above the box. Rewisp opens
+  a small menu — *as built*, it does not toggle on click, because passing something on to
+  everyone who follows you deserves the same breath as quoting it: the first item is
+  Rewisp, or Undo rewisp once yours is on, and the second is Quote, which opens the same
+  dialog with the post attached. A rewisp of yours turns the button green.
+- The post's time links to its thread. *As built*: the reply count no longer opens the
+  thread, since that button now writes.
 - A rewisp in a feed is the original card under a line "↻ Alice rewisped".
 - **Thread page** `#/p/<author>/<id>`: the chain above the post as far as it is held (and a
   "not here yet" row with the searching dot above it when it goes further), the post,
   highlighted, then the replies that reached this device, oldest first, 20 at a time, under
-  a heading that says "replies here". Release 2 adds the reply composer, and nesting:
-  for now every reply is flat with its "Replying to …" line, which is also what deep
-  threads fall back to, so a long thread can't walk off the right edge of a phone.
+  a heading that says "replies here", with the reply box between the post and them.
+  Nesting is still not built: every reply is flat with its "Replying to …" line, which is
+  also what deep threads fall back to, so a long thread can't walk off the right edge of a
+  phone.
 - A reply shows "Replying to <name or short id>" above its text, from the ref's author
   alone — no need to hold the parent to name it.
 - A quote rewisp carries a bordered card with the quoted post: its author, time, text
@@ -500,25 +513,35 @@ says so ("3 replies here"). Two extensions are planned for when the social-dista
 - A person's page lists their posts and rewisps newest first, with their replies behind a
   second tab. Everyone lists posts, replies included, and adds no entries for rewisps: the
   post is already in the list.
+- **Drafts are per target.** The text and images of a reply or a quote are kept under
+  `reply:<id>` / `quote:<id>`, so closing the dialog or leaving the thread keeps what you
+  wrote, each draft separate from the main composer's and from every other thread's. They
+  live for the page's lifetime, like the main draft (§4.2), and are cleared the moment the
+  message is published — including when publishing closes the dialog in the same breath.
 - Browser tests find `.reply`, `.rewisp`, `.quote`, `.reply-line`, `.rewisp-line`,
-  `.post.missing`, `.person-tabs` and the counts `.reply-count` / `.rewisp-count`.
+  `.post.missing`, `.person-tabs`, `.composer-dialog`, `.rewisp-menu .do-rewisp` /
+  `.do-quote` and the counts `.reply-count` / `.rewisp-count`.
 
 **Rollout.** Release 1 (done): the validators accept `post.reply`, `post.quote` and the
 `rewisp` type; views index them; the UI renders threads, rewisp lines, quote cards and
-placeholders; rooms and the image policy follow refs. Release 2 adds the reply, rewisp and
-quote buttons. A client older than release 1 rejects these messages and so stops following
-that log, which is why nothing may be written before release 1 is everywhere — the same
-discipline images followed.
+placeholders; rooms and the image policy follow refs. Release 2 (done): the reply, rewisp
+and quote buttons, the composer in a dialog and under a thread. A client older than
+release 1 rejects these messages and so stops following that log, which is why nothing may
+be written before release 1 is everywhere — the same discipline images followed.
 
 **Tests.** Node: the new bodies accepted and refused (`test/feed.test.js`); replies
 grouped, an orphan reply keeping its claimed root, a false root regrouped once the parent
 arrives, rewisp latest-wins across a person's device logs, feed folding and placeholders
 (`test/views.test.js`); the referenced-author rooms, their cap, and the logs they ask for
 (`test/rooms.test.js`); a rewisped post's images kept and prefetched, and dropped when the
-rewisp is undone (`test/blob-exchange.test.js`). End to end, on the built app: a reply
-reaching the post it answers and the thread page showing both, a rewisp folding into one
-card with the line that says who passed it on, a placeholder for a post nobody has, a
-quote card, and replies under the person's second tab.
+rewisp is undone (`test/blob-exchange.test.js`); the refs a new reply carries, including
+the root a gap in the chain leaves unverified (`test/views.test.js`). End to end, on the
+built app: a reply reaching the post it answers and the thread page showing both, a rewisp
+folding into one card with the line that says who passed it on, a placeholder for a post
+nobody has, a quote card, and replies under the person's second tab; then the buttons
+themselves — the box under a thread, the reply dialog on a feed card (and the draft it
+clears), the rewisp menu passing a post on and taking it back, and Quote writing a post
+that carries another.
 
 ## 5. Discovery and signaling
 
@@ -750,7 +773,7 @@ Milestones:
 6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
 8. Multi-device: device logs, pairing by code, removal (done, §3.2).
-9. Threads: replies, rewisps and quote rewisps (§4.3). Release 1 (accept, store, replicate, show) done; release 2 adds the buttons. Thread rooms and the `threads` frame come with social-distance replication.
+9. Threads: replies, rewisps and quote rewisps (§4.3). Release 1 (accept, store, replicate, show) done; release 2 (the buttons that write them) done. Nesting, thread rooms and the `threads` frame come with social-distance replication.
 10. Later: notifications ("replies to you"), groups, PWA/offline.
 
 ## 13. Open decisions

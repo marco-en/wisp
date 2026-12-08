@@ -56,11 +56,13 @@ another browser (also offered on the welcome form).
 Several devices per identity are supported: a new device shows a one-time code on the
 welcome form, the main device enters it, and from then on the new device writes a log
 of its own that everyone sees as yours. The main device can remove a device.
-Threads are half done (milestone 9): every client now accepts, replicates and shows
-replies, rewisps (a retweet) and quote rewisps, with a thread page at `#/p/<author>/<id>`;
-the buttons that write them come in the next release, so that no client meets a message
-it would reject (see [DESIGN.md §4.3](docs/DESIGN.md#43-replies-rewisps-and-quotes)).
-Next: those buttons, then encrypted direct messages and blocking (the rest of milestone 4).
+Threads are done (milestone 9): replies, rewisps (a retweet) and quote rewisps, with a
+thread page at `#/p/<author>/<id>` with a reply box under the post, and a menu on the rewisp
+button that passes a post on, takes it back, or quotes it. They shipped in two releases so
+that no client met a message it would reject
+(see [DESIGN.md §4.3](docs/DESIGN.md#43-replies-rewisps-and-quotes)); nesting, and the
+thread rooms that would carry a whole conversation, come later.
+Next: encrypted direct messages and blocking (the rest of milestone 4).
 
 | Module | Purpose |
 |--------|---------|
@@ -96,7 +98,7 @@ Next: those buttons, then encrypted direct messages and blocking (the rest of mi
 | [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
 | [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
-| [src/ui/components/](src/ui/components/) | Shared pieces: post card, feed and post lists, quote cards and placeholders, composer, profile form, devices and linking, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), profile form, devices and linking, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
 | [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
 
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an
