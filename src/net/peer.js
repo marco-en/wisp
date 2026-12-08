@@ -14,7 +14,26 @@
 
 import { Emitter } from '../core/emitter.js';
 
-export const DEFAULT_ICE_SERVERS = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+// STUN only ever tells a peer its own public mapping, so the two sides of a
+// connection need not use the same server: each uses whichever answers it, and
+// the candidates meet through signaling. The list is therefore geographically
+// spread, so a peer on a network that can't reach one region still gathers a
+// server-reflexive candidate. Google is unreachable from mainland China, hence
+// the servers below it, which are operated by Chinese companies for their own
+// apps (courtesy, no uptime promise). Unreachable entries cost nothing beyond
+// ICE_GATHERING_TIMEOUT_MS, since gathering goes ahead with what arrived.
+export const DEFAULT_ICE_SERVERS = [
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+      'stun:stun.miwifi.com:3478',
+      'stun:stun.chat.bilibili.com:3478',
+      'stun:stun.hitv.com:3478',
+      'stun:stun.douyucdn.cn:18000',
+    ],
+  },
+];
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const ICE_GATHERING_TIMEOUT_MS = 3_000;
