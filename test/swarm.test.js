@@ -367,9 +367,11 @@ test('a chunked clock is answered only once it is whole', async () => {
   link(a, other);
   await until(() => sameClock(a, other), { message: 'sync' });
 
+  // The identity comes first: add() starts the hello timer, so anything slow
+  // between the two races it.
+  const id = (await createIdentity()).id;
   const [mine, theirs] = connPair();
   a.swarm.add(theirs);
-  const id = (await createIdentity()).id;
   const msgs = () => theirs.sent.filter((f) => f.t === 'msgs').flatMap((f) => f.msgs);
   // Chunk one alone would already have a's whole log to answer with.
   mine.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, author: id, all: false, have: { [a.identity.id]: 0 }, more: true }));
@@ -391,11 +393,13 @@ test('a chunked clock is answered only once it is whole', async () => {
 });
 
 test('a promised clock that never arrives is answered with what did', async () => {
-  const node = await createNode({ helloTimeout: 60 });
+  // Short enough to keep the test quick, long enough that a loaded runner
+  // still gets the hello in before the hello timer closes the connection.
+  const node = await createNode({ helloTimeout: 200 });
   await postMany(node, 2);
+  const id = (await createIdentity()).id; // before add(), which starts that timer
   const [mine, theirs] = connPair();
   node.swarm.add(theirs);
-  const id = (await createIdentity()).id;
   mine.send(JSON.stringify({ t: 'hello', v: PROTOCOL_VERSION, author: id, all: false, have: { [node.identity.id]: 0 }, more: true }));
   await until(() => theirs.sent.some((f) => f.t === 'msgs'), { message: 'the wait gives up and answers' });
   assert.equal(node.swarm.peers().length, 1, 'the connection stays open');
