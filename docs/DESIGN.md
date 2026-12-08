@@ -563,7 +563,11 @@ which mechanism produced a connection.
 | **BroadcastChannel** | Tabs of the same browser discover each other | Nothing | Dev/testing |
 
 - **Non-trickle ICE**: wait for ICE gathering to finish so each side sends a single offer/answer.
-- **STUN**: public servers, spread across regions. A peer only ever learns its *own* mapping from STUN, so the two sides need not share a server: each uses whichever answers, and the candidates meet through signaling. Entries that don't answer cost nothing beyond the 3 s gathering timeout. **No TURN by default**: peers behind symmetric NAT (~10–20%) may fail to connect directly, but still receive data via multi-hop gossip. TURN can be configured.
+- **STUN**: public servers, spread across regions. A peer only ever learns its *own* mapping from STUN, so the two sides need not share a server: each uses whichever answers, and the candidates meet through signaling. Entries that don't answer cost nothing beyond the 3 s gathering timeout.
+- **No TURN by default, and never ours** (`src/net/turn.js`, Network → Relay). A relay is the person's own — self-hosted, or a service they pay for — so nothing is shipped or fetched and the "no backend we operate" rule holds. With none set, a peer behind symmetric NAT (~10–20% of peers, so ~p² of *pairs*) may fail to connect directly but still receives data via multi-hop gossip, which is why no relay is needed for the feed to work.
+- **Relay-only** is a separate switch, and does two things gossip cannot: peers see the relay's address instead of ours, and the connection survives a network that drops peer-to-peer UDP, because TURN reaches the relay over TCP — over TLS on 443 with a `turns:` address, which on the wire is an ordinary HTTPS connection. It costs latency and throughput, and the relay's operator learns who talks to whom and how much, but **not what they say**: DTLS terminates at the peers, so a relay forwards ciphertext. It is ignored unless a relay address parses, because `iceTransportPolicy: 'relay'` with no relay gathers no candidates at all and nothing could connect.
+- **An unusable relay never reaches the browser.** A `turn:`/`turns:` entry without *both* a user name and a password makes the `RTCPeerConnection` constructor throw `InvalidAccessError` (per spec, and browsers do), which would break every connection the app makes rather than only the relay. So a relay counts as usable only with credentials, and `turnConfig()` falls back to the STUN-only default for anything else — a settings object from an older version or a restored backup cannot stop the app connecting.
+- **Test relay** (Network → Relay) allocates on the relay with a throwaway connection, gathering relay-only so that a single candidate proves it works. A failure is reported from the `icecandidateerror` the browser passes on, which is the only place a rejected password is ever visible: a relay refusing credentials is otherwise indistinguishable from one that is simply quiet.
 - **Tracker protocol notes**: one WebSocket per tracker carries announces for many info-hashes. Info-hash = first 20 hex chars of `SHA-1(namespace + "/" + topic)`. Peer id = 20 random characters, shared across trackers and topics so one remote peer is never connected twice.
 - **Either side may dial**: a peer answers any offer unless it is already connected (or connecting) to that tracker peer id. If two peers dial each other at once (glare), each ends up holding one answered and one accepted connection to the other; both keep the one initiated by the smaller tracker peer id and close the other. (An earlier rule, "only the smaller id initiates", deadlocked per-author rooms: a newcomer with a large id was never dialed by members that already had enough peers.)
 - **Offers only where someone is**: the tracker's announce reply carries the room size (`complete + incomplete`, which counts us). The first announce in a room goes out without offers; offers follow, right away, only if the reply shows somebody else there. Empty rooms never spend an `RTCPeerConnection`. At most 30 unanswered offers exist at once.
@@ -652,7 +656,7 @@ ID.
 Mitigations:
 - A **"private follow"** option that replicates via gossip only, never joining the room *(not built yet)*.
 - A global setting to disable per-author rooms entirely *(built: Network → Author rooms)*.
-- Later: TURN-only mode to hide IPs from peers.
+- **Relay-only mode**, which hides the IP from peers (but not from the tracker, which still sees which rooms the IP joins) *(built: Network → Relay, §5; needs a relay of one's own)*.
 
 ## 7. Replication (gossip)
 
@@ -728,6 +732,7 @@ follow 100 and the set is already ~2 300 logs.
 | XSS via content | User text only ever rendered as text (React escapes it; no `dangerouslySetInnerHTML`); CSP allows scripts only from the app's origin (inline styles are allowed for Material UI) |
 | DM eavesdropping | End-to-end encryption, hidden recipients |
 | Trackers / observers | See IPs, connection metadata and room membership (interest in authors), never content; private-follow option |
+| A relay reading what it carries | It can't: DTLS terminates at the peers, so a relay forwards ciphertext. It does see IP pairs, timing and volume — not topics, so unlike a tracker it can't learn who follows whom. None is shipped: a relay is only ever one the person set themselves (§5) |
 | Device theft | Keys as safe as the browser profile; backup is password-protected; a linked device can be removed from the main device (§3.2) |
 | Claiming someone else's device (and its posts) | A `device` link needs the device key's signature over the root id (§3.2) |
 | Replies and rewisps pulling strangers' whole logs onto your device | Refs are followed only from your own posts, those of people you follow, and what is on screen; referenced rooms are on-demand and capped at 8 of the budget; blocked authors are never fetched; every log is still validated and size-capped (§4.3) |
@@ -743,7 +748,8 @@ follow 100 and the set is already ~2 300 logs.
 - Devices are added and removed only on the main device; if it is lost without a backup, so is the ability to change them (§3.2).
 - Restoring a backup older than the log can fork it if the person posts before the newer messages arrive from peers (§3.1).
 - No forward secrecy for DMs (Double Ratchet later).
-- IPs are visible to peers (inherent to WebRTC; TURN-only mode later).
+- IPs are visible to peers by default (inherent to WebRTC). Relay-only mode hides them (§5), but needs a relay of one's own, and the trackers still see the IP and which rooms it joins.
+- WebRTC gathers candidates on every local interface, so a peer can learn the real IP of someone behind a VPN. Relay-only mode is the fix.
 
 ## 11. Kademlia: decision
 
@@ -776,7 +782,7 @@ Milestones:
 3. UI: profile, posts, follow, like, people; global tracker swarm.
 4. DMs, block list, backup/restore (backup/restore done, §3.1, including own images).
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
-6. Hardening: authenticated handshake, rate limits, EBT, TURN settings.
+6. Hardening: authenticated handshake, rate limits, EBT. Relay settings (own TURN, relay-only) done (§5).
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
 8. Multi-device: device logs, pairing by code, removal (done, §3.2).
 9. Threads: replies, rewisps and quote rewisps (§4.3). Release 1 (accept, store, replicate, show) done; release 2 (the buttons that write them) done. Nesting, thread rooms and the `threads` frame come with social-distance replication.

@@ -19,11 +19,13 @@ import { Rooms } from './net/rooms.js';
 import { BlobExchange } from './net/blob-exchange.js';
 import { Media } from './net/media.js';
 import { TrackerBook } from './net/tracker-book.js';
+import { turnConfig, NO_TURN } from './net/turn.js';
 import { createDeviceService } from './net/pairing.js';
 
 const NAMESPACE = 'p2p-social/v1';
 // imagePrefetch: 'always' | 'unmetered' | 'never' (DESIGN.md §7.2)
-const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true, imagePrefetch: 'unmetered' };
+// turn: the person's own relay, off until they set one (DESIGN.md §5)
+const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true, imagePrefetch: 'unmetered', turn: NO_TURN };
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 /** A startup failure with a message meant for the person using the app. */
@@ -107,7 +109,11 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   const store = new Store(backend);
   await store.open();
 
-  const settings = { ...DEFAULT_SETTINGS, ...((await backend.getMeta('settings')) ?? {}) };
+  const saved = (await backend.getMeta('settings')) ?? {};
+  // `turn` is merged a level deeper, so a settings object saved before it
+  // existed (or by an older version) gains the missing fields, and so that
+  // every boot gets its own object for the interface to edit.
+  const settings = { ...DEFAULT_SETTINGS, ...saved, turn: { ...NO_TURN, ...(saved.turn ?? {}) } };
   const saveSettings = (value) => backend.setMeta('settings', { ...value });
 
   const blobs = await new BlobStore(backend).open();
@@ -122,7 +128,12 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   const media = new Media({ store, blobs, exchange, me: identity.id, prefetch: settings.imagePrefetch, isMetered }).start();
   navigator.connection?.addEventListener?.('change', () => media.refresh());
 
-  const network = new Network({ swarm, namespace: NAMESPACE, trackers: fixedTrackers ?? trackerBook.active() });
+  const network = new Network({
+    swarm,
+    namespace: NAMESPACE,
+    trackers: fixedTrackers ?? trackerBook.active(),
+    ...turnConfig(settings.turn),
+  });
   if (trackerBook) {
     network.on('tracker-health', (url, ok) => trackerBook.record(url, ok));
     swarm.on('hello', (remote, frame) => trackerBook.learn(remote, frame.trackers));

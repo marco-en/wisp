@@ -4,6 +4,7 @@ import Stack from '@mui/material/Stack';
 import { DiscoveryCard } from './DiscoveryCard.jsx';
 import { InviteCard } from './InviteCard.jsx';
 import { ImagesCard } from './ImagesCard.jsx';
+import { RelayCard } from './RelayCard.jsx';
 import { DeviceCard, PeersCard, RoomsCard, TrackersCard } from './StatusCards.jsx';
 
 export function NetworkPage() {
@@ -12,6 +13,7 @@ export function NetworkPage() {
       <DiscoveryCard />
       <ImagesCard />
       <InviteCard />
+      <RelayCard />
       <TrackersCard />
       <RoomsCard />
       <PeersCard />

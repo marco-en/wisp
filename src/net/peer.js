@@ -116,20 +116,24 @@ export class Peer extends Emitter {
 
   /**
    * @param {object}  options
-   * @param {boolean} options.initiator         true: we create the offer
+   * @param {boolean} options.initiator             true: we create the offer
    * @param {Array}   [options.iceServers]
-   * @param {number}  [options.connectTimeout]  close if not open by then (ms)
+   * @param {string}  [options.iceTransportPolicy]  'all', or 'relay' to gather only
+   *                                                relay candidates (needs a TURN
+   *                                                server in iceServers; see turn.js)
+   * @param {number}  [options.connectTimeout]      close if not open by then (ms)
    */
   constructor({
     initiator,
     iceServers = DEFAULT_ICE_SERVERS,
+    iceTransportPolicy = 'all',
     connectTimeout = DEFAULT_CONNECT_TIMEOUT_MS,
     iceGatheringTimeout = ICE_GATHERING_TIMEOUT_MS,
   } = {}) {
     super();
     this.initiator = Boolean(initiator);
     this.#iceGatheringTimeout = iceGatheringTimeout;
-    this.#pc = new RTCPeerConnection({ iceServers });
+    this.#pc = new RTCPeerConnection({ iceServers, iceTransportPolicy });
 
     // Negotiated with fixed ids on both sides: no ondatachannel dance, and the
     // channels exist before the offer, so the SDP includes a data section.

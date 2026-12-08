@@ -39,6 +39,7 @@ export class Network extends Emitter {
   #swarm;
   #maxPeers;
   #iceServers;
+  #iceTransportPolicy;
   #namespace;
   #trackers;
   #trackerOptions;
@@ -59,6 +60,7 @@ export class Network extends Emitter {
    * @param {number}   [options.roomTarget]      an author room stops dialing at this many holders
    * @param {boolean}  [options.joinGlobal]      join the global tracker room (tests turn it off)
    * @param {Array}    [options.iceServers]
+   * @param {string}   [options.iceTransportPolicy]  'all' | 'relay' (see turn.js)
    * @param {string}   [options.namespace]       separates networks (see DESIGN.md §13)
    * @param {string[]} [options.trackers]        WebTorrent tracker URLs
    * @param {object}   [options.trackerOptions]  passed to TrackerSignaling (tests)
@@ -70,6 +72,7 @@ export class Network extends Emitter {
     roomTarget = DEFAULT_ROOM_TARGET,
     joinGlobal = true,
     iceServers = DEFAULT_ICE_SERVERS,
+    iceTransportPolicy = 'all',
     namespace = 'p2p-social/v1',
     trackers = DEFAULT_TRACKERS,
     trackerOptions = {},
@@ -81,9 +84,26 @@ export class Network extends Emitter {
     this.#roomTarget = roomTarget;
     this.#joinGlobal = joinGlobal;
     this.#iceServers = iceServers;
+    this.#iceTransportPolicy = iceTransportPolicy;
     this.#namespace = namespace;
     this.#trackers = trackers;
     this.#trackerOptions = trackerOptions;
+  }
+
+  /**
+   * Change the ICE servers and transport policy, as turnConfig() builds them.
+   * Connections made from now on use them; established ones are kept, since
+   * an open connection is working by definition.
+   */
+  setIce({ iceServers, iceTransportPolicy = 'all' }) {
+    this.#iceServers = iceServers;
+    this.#iceTransportPolicy = iceTransportPolicy;
+    this.emit('status');
+  }
+
+  /** The ICE configuration new connections are made with. */
+  ice() {
+    return { iceServers: this.#iceServers, iceTransportPolicy: this.#iceTransportPolicy };
   }
 
   canConnect = () => this.#swarm.size + this.#pending.size < this.#maxPeers;
@@ -285,7 +305,12 @@ export class Network extends Emitter {
   }
 
   #createPeer({ initiator, connectTimeout }) {
-    return new Peer({ initiator, iceServers: this.#iceServers, connectTimeout });
+    return new Peer({
+      initiator,
+      iceServers: this.#iceServers,
+      iceTransportPolicy: this.#iceTransportPolicy,
+      connectTimeout,
+    });
   }
 
   #adopt(peer, source, topic) {

@@ -5,6 +5,7 @@
 // Selectors use the class names the UI components set for this purpose
 // (.composer, .post, .like, .status-list…), not Material UI's own classes.
 
+import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createIdentity } from '../../src/core/identity.js';
 
@@ -234,6 +235,61 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await bob.page.evaluate(`document.querySelector('.images-settings input[value="never"]').click()`);
       await bob.page.waitFor(`document.querySelector('.images-settings input[value="never"]').checked`, { message: 'setting changed' });
       await bob.page.evaluate(`document.querySelector('.images-settings input[value="unmetered"]').click()`);
+      await bob.go('#/home');
+    });
+
+    await step('"only through the relay" can be switched on only once there is a relay', async () => {
+      await bob.go('#/network');
+      const field = '.relay-settings textarea[name="turnUrls"]';
+      const relayOnly = '.relay-settings input[name="turnRelayOnly"]';
+
+      await bob.page.waitFor(`document.querySelector('${relayOnly}')?.disabled`, { message: 'no relay: relay-only unavailable' });
+      await bob.page.fill(field, 'nonsense:relay.example.com');
+      await bob.page.waitFor(`document.querySelector('${relayOnly}').disabled && document.querySelector('.relay-save').disabled`, {
+        message: 'an address that makes no sense is refused, and cannot be saved',
+      });
+      // An address alone is not a usable relay: a browser throws from the
+      // RTCPeerConnection constructor when a turn: entry has no credentials,
+      // which would break every connection, so it must not be savable.
+      await bob.page.fill(field, 'turns:relay.example.com:443');
+      await bob.page.waitFor(
+        `document.querySelector('${relayOnly}').disabled && document.querySelector('.relay-save').disabled
+         && /user name and a password/.test(document.querySelector('.relay-issues')?.textContent ?? '')`,
+        { message: 'an address with no credentials is refused, and says why' },
+      );
+      await bob.page.fill('.relay-settings input[name="turnUsername"]', 'someone');
+      await bob.page.fill('.relay-settings input[name="turnCredential"]', 'secret');
+      await bob.page.waitFor(
+        `!document.querySelector('${relayOnly}').disabled && !document.querySelector('.relay-save').disabled
+         && !document.querySelector('.relay-issues')`,
+        { message: 'address plus credentials makes relay-only available' },
+      );
+
+      // Test against a relay that cannot exist (.invalid never resolves): a
+      // real RTCPeerConnection, gathering relay-only, has to come back and say
+      // it failed rather than leave the button spinning.
+      await bob.page.fill(field, 'turns:relay.invalid:443');
+      await bob.page.evaluate(`document.querySelector('.relay-test').click()`);
+      await bob.page.waitFor(`document.querySelector('.relay-result')?.dataset.ok === 'false'`, {
+        message: 'a relay that does not exist is reported as broken',
+        timeout: 30_000,
+      });
+      // The message has to carry the relay's own reason (a STUN error code the
+      // browser passed on), not the "without saying why" fallback: diagnosing
+      // a relay nobody else can see is the whole point of the button.
+      const reason = await bob.page.evaluate(`document.querySelector('.relay-result').textContent`);
+      assert.match(reason, /could not be reached at all/, 'the failure says why');
+      assert.match(reason, /relay\.invalid/, 'and which relay it was');
+      await bob.page.waitFor(`document.querySelector('.relay-test').textContent.includes('Test relay')`, { message: 'done testing' });
+      await shot(bob.page, '12-relay');
+
+      // Leave it off and empty again: the rest of the run connects directly.
+      await bob.page.fill(field, '');
+      await bob.page.fill('.relay-settings input[name="turnUsername"]', '');
+      await bob.page.fill('.relay-settings input[name="turnCredential"]', '');
+      await bob.page.waitFor(`document.querySelector('${relayOnly}').disabled && !document.querySelector('.relay-issues')`, {
+        message: 'cleared',
+      });
       await bob.go('#/home');
     });
 
