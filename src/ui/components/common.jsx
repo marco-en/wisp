@@ -10,6 +10,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { copyText } from '../lib/format.js';
+import { useT } from '../i18n/index.jsx';
 import { monoFamily } from '../theme.js';
 
 /** A card with an optional heading. Extra props go to the Card. */
@@ -62,19 +63,24 @@ export function StatusDot({ state }) {
   );
 }
 
-/** A button that copies `text` and briefly says whether it worked. */
-export function CopyButton({ text, label = 'Copy', failedLabel = 'Copy failed', ...props }) {
+/**
+ * A button that copies `text` and briefly says whether it worked. `label` and
+ * `failedLabel` are message keys, so the button is translated wherever it is
+ * used; what it says after a click follows the language like the rest.
+ */
+export function CopyButton({ text, label = 'common.copy', failedLabel = 'common.copyFailed', ...props }) {
+  const t = useT();
   const [shown, setShown] = useState(label);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
-    setShown((await copyText(text)) ? 'Copied' : failedLabel);
+    setShown((await copyText(text)) ? 'common.copied' : failedLabel);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setShown(label), 1500);
   };
   return (
     <Button variant="outlined" onClick={copy} {...props}>
-      {shown}
+      {t(shown)}
     </Button>
   );
 }
@@ -90,13 +96,14 @@ export function IdLine({ id }) {
       >
         {id}
       </Box>
-      <CopyButton text={id} label="Copy ID" size="small" />
+      <CopyButton text={id} label="common.copyId" size="small" />
     </Stack>
   );
 }
 
 /** A read-only code to copy and send to someone. */
 export function CodeBox({ code }) {
+  const t = useT();
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} className="code-box">
       <TextField
@@ -108,11 +115,11 @@ export function CodeBox({ code }) {
         size="small"
         onFocus={(event) => event.target.select()}
         slotProps={{
-          htmlInput: { readOnly: true, spellCheck: false, 'aria-label': 'Code', className: 'code mono' },
+          htmlInput: { readOnly: true, spellCheck: false, 'aria-label': t('common.code'), className: 'code mono' },
           input: { sx: { fontFamily: monoFamily, fontSize: '0.75rem', wordBreak: 'break-all' } },
         }}
       />
-      <CopyButton text={code} failedLabel="Select and copy manually" />
+      <CopyButton text={code} failedLabel="common.selectAndCopy" />
     </Stack>
   );
 }

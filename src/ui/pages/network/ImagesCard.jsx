@@ -7,18 +7,18 @@ import RadioGroup from '@mui/material/RadioGroup';
 import Typography from '@mui/material/Typography';
 import { useServices } from '../../state/services.jsx';
 import { useEmitterVersion } from '../../state/useEmitter.js';
+import { useI18n } from '../../i18n/index.jsx';
 import { Section } from '../../components/common.jsx';
 import { DEFAULT_CACHE_BYTES } from '../../../core/blobs.js';
 
 const OPTIONS = [
-  { value: 'always', label: 'Always' },
-  { value: 'unmetered', label: 'Not on mobile data' },
-  { value: 'never', label: 'Never' },
+  { value: 'always', label: 'network.imagesAlways' },
+  { value: 'unmetered', label: 'network.imagesUnmetered' },
+  { value: 'never', label: 'network.imagesNever' },
 ];
 
-const megabytes = (bytes) => `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-
 export function ImagesCard() {
+  const { t, fmt } = useI18n();
   const { media, blobs, settings, saveSettings } = useServices();
   const [mode, setMode] = useState(media.prefetch);
   useEmitterVersion(media, ['change']);
@@ -33,22 +33,24 @@ export function ImagesCard() {
   };
 
   return (
-    <Section title="Images" className="images-settings">
+    <Section title={t('network.images')} className="images-settings">
       <Typography sx={{ fontWeight: 650 }} id="image-prefetch-label">
-        Download images of people you follow in the background
+        {t('network.imagesTitle')}
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        Keeps their images on this device, so they show at once and you can pass them on while they are offline. Images on screen always load.
-        Browsers other than Chrome and Edge don’t say when you are on mobile data.
+        {t('network.imagesDesc')}
       </Typography>
       <RadioGroup aria-labelledby="image-prefetch-label" name="imagePrefetch" value={mode} onChange={change} sx={{ my: 0.5 }}>
         {OPTIONS.map((option) => (
-          <FormControlLabel key={option.value} value={option.value} control={<Radio size="small" />} label={option.label} />
+          <FormControlLabel key={option.value} value={option.value} control={<Radio size="small" />} label={t(option.label)} />
         ))}
       </RadioGroup>
       <Typography variant="body2" color="text.secondary" className="image-usage">
-        Stored here: {megabytes(total)}, of which {megabytes(cached)} are images of people you don’t follow (kept up to{' '}
-        {megabytes(DEFAULT_CACHE_BYTES)}).
+        {t('network.imagesUsage', {
+          total: fmt.megabytes(total),
+          cached: fmt.megabytes(cached),
+          cap: fmt.megabytes(DEFAULT_CACHE_BYTES),
+        })}
       </Typography>
     </Section>
   );

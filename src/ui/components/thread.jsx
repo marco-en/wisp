@@ -17,7 +17,7 @@ import { useViews } from '../state/views.jsx';
 import { useNow } from '../state/useEmitter.js';
 import { useNetworkState } from '../state/network.js';
 import { useWantAuthor } from '../state/refs.jsx';
-import { timeAgo } from '../lib/format.js';
+import { useI18n, useT } from '../i18n/index.jsx';
 import { StatusDot } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 import { PostImages } from './PostImages.jsx';
@@ -28,20 +28,19 @@ export const postPath = ({ id, author }) => `/p/${author}/${id}`;
 /** A ref to a post we hold: its log is the one that signed it. */
 export const refOf = (entry) => ({ id: entry.id, author: entry.msg.author });
 
-export const repliesLabel = (n) => `${n} ${n === 1 ? 'reply' : 'replies'}`;
-
 /** "Alice rewisped" above a post that is in the feed because someone passed it on. */
 export function RewispLine({ persons }) {
+  const t = useT();
   const me = useMe();
   const views = useViews();
   if (!persons.length) return null;
-  const name = (person) => (person === me ? 'You' : views.nameOf(person) ?? shortId(person));
+  const name = (person) => (person === me ? t('shell.you') : views.nameOf(person) ?? shortId(person));
   const label =
     persons.length === 1
-      ? `${name(persons[0])} rewisped`
+      ? t('thread.rewispedBy', { name: name(persons[0]) })
       : persons.length === 2
-        ? `${name(persons[0])} and ${name(persons[1])} rewisped`
-        : `${name(persons[0])} and ${persons.length - 1} others rewisped`;
+        ? t('thread.rewispedByTwo', { first: name(persons[0]), second: name(persons[1]) })
+        : t('thread.rewispedByMany', { first: name(persons[0]), count: persons.length - 1 });
   return (
     <Stack direction="row" spacing={0.75} className="rewisp-line" sx={{ alignItems: 'center', mb: 0.75, color: 'text.secondary' }}>
       <RepeatIcon fontSize="small" />
@@ -54,11 +53,12 @@ export function RewispLine({ persons }) {
 
 /** Who a reply answers. The ref names them, so the parent itself isn't needed. */
 export function ReplyLine({ to }) {
+  const t = useT();
   const views = useViews();
   const name = views.nameOf(to.author);
   return (
     <Typography variant="body2" color="text.secondary" className="reply-line" sx={{ mt: 0.25 }}>
-      Replying to{' '}
+      {t('thread.replyingTo')}
       <Link component={RouterLink} to={postPath(to)} color="inherit" underline="hover">
         {name ?? shortId(views.personOf(to.author))}
       </Link>
@@ -73,6 +73,7 @@ export function ReplyLine({ to }) {
  * card fetch a tree of posts.
  */
 export function QuoteCard({ quote, className = 'quote' }) {
+  const { fmt } = useI18n();
   const views = useViews();
   const now = useNow();
   const post = views.entryOf(quote.id);
@@ -100,9 +101,9 @@ export function QuoteCard({ quote, className = 'quote' }) {
           variant="body2"
           color="text.secondary"
           underline="hover"
-          title={new Date(post.msg.ts).toLocaleString()}
+          title={fmt.dateTime(post.msg.ts)}
         >
-          · {timeAgo(sortTime(post), now)}
+          · {fmt.timeAgo(sortTime(post), now)}
         </Link>
       </Stack>
       {body.text && (
@@ -133,6 +134,7 @@ export function QuoteCard({ quote, className = 'quote' }) {
  * the post exists.
  */
 export function MissingPost({ target, children }) {
+  const t = useT();
   const views = useViews();
   const { searching, inRoom } = useNetworkState();
   useWantAuthor(target.author);
@@ -141,10 +143,7 @@ export function MissingPost({ target, children }) {
     <Stack direction="row" spacing={1} className="missing-post" sx={{ alignItems: 'center' }}>
       {looking && <StatusDot state="connecting" />}
       <Typography variant="body2" color="text.secondary">
-        {children ??
-          (looking
-            ? 'Looking for this post. It appears here as soon as someone who has it is online.'
-            : 'This post hasn’t reached this device yet.')}
+        {children ?? t(looking ? 'thread.missingLooking' : 'thread.missingNotYet')}
       </Typography>
     </Stack>
   );

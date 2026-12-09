@@ -1,16 +1,6 @@
-// Pure formatting helpers for the interface.
-
-export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-/** "now", "5m", "3h", "2d", then a date. */
-export function timeAgo(ts, now = Date.now()) {
-  const seconds = Math.max(0, Math.round((now - ts) / 1000));
-  if (seconds < 45) return 'now';
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
-  if (seconds < 7 * 86400) return `${Math.round(seconds / 86400)}d`;
-  return new Date(ts).toLocaleDateString();
-}
+// Pure formatting helpers for the interface. Anything whose wording depends on
+// the language lives in src/ui/i18n instead: counts go through the translator's
+// plural forms, and times and sizes through createFormats().
 
 /** A stable hue (0–359) for an id, so a person keeps their avatar colour everywhere. */
 export function hueOf(id) {
@@ -22,8 +12,12 @@ export function hueOf(id) {
 /** The first character of a name (whole emoji included), upper-cased; '?' without a name. */
 export const initialOf = (name) => (name?.trim() ? Array.from(name.trim())[0].toUpperCase() : '?');
 
-/** A default name for this device, from its user agent: "Firefox on Android", "Safari on iPhone"… */
-export function deviceNameFrom(userAgent = '') {
+/**
+ * A default name for this device, from its user agent: "Firefox on Android",
+ * "Safari on iPhone"… Browser and system names are product names and stay as
+ * they are; `t`, when given, translates what joins them and the fallback.
+ */
+export function deviceNameFrom(userAgent = '', t = null) {
   const browser = [
     [/Edg\//, 'Edge'],
     [/OPR\//, 'Opera'],
@@ -40,8 +34,8 @@ export function deviceNameFrom(userAgent = '') {
     [/Windows/, 'Windows'],
     [/Linux/, 'Linux'],
   ].find(([re]) => re.test(userAgent))?.[1];
-  if (browser && system) return `${browser} on ${system}`;
-  return browser ?? system ?? 'New device';
+  if (browser && system) return t ? t('devices.nameOn', { browser, system }) : `${browser} on ${system}`;
+  return browser ?? system ?? (t ? t('devices.newDevice') : 'New device');
 }
 
 export function hostOf(url) {

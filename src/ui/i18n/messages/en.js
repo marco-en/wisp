@@ -1,0 +1,484 @@
+// English: the catalogue every other language is measured against
+// (test/i18n.test.js fails when one is missing a key or has one too many), and
+// the one a missing translation falls back to.
+//
+// Writing a message:
+//   - `{name}` is a value filled in at run time; a number gets the language's
+//     own digits and grouping.
+//   - a count-dependent message is an object of plural categories; English
+//     needs `one` and `other`, other languages need the categories their own
+//     Intl.PluralRules produces (see format.js).
+//   - `<b>…</b>` marks what should stand out; it becomes <strong>.
+//   - `errors.*` translate a code carried by an error from src/core or src/net,
+//     whose own message stays English as a fallback.
+
+export const messages = {
+  // ------------------------------------------------------------------ shell
+  'nav.home': 'Home',
+  'nav.everyone': 'Everyone',
+  'nav.people': 'People',
+  'nav.network': 'Network',
+  'nav.profile': 'Profile',
+  'nav.sections': 'Sections',
+
+  'shell.network': 'Network',
+  'shell.yourProfile': 'Your profile',
+  'shell.you': 'You',
+  'shell.peers': { one: '{count} peer', other: '{count} peers' },
+
+  'theme.system': 'Theme: system',
+  'theme.light': 'Theme: light',
+  'theme.dark': 'Theme: dark',
+
+  'language.label': 'Language',
+  'language.choose': 'Choose a language',
+
+  // ----------------------------------------------------------------- common
+  'common.cancel': 'Cancel',
+  'common.save': 'Save',
+  'common.remove': 'Remove',
+  'common.back': 'Back',
+  'common.done': 'Done',
+  'common.startOver': 'Start over',
+  'common.showMore': 'Show more',
+  'common.retry': 'Retry',
+  'common.show': 'Show',
+  'common.copy': 'Copy',
+  'common.copied': 'Copied',
+  'common.copyFailed': 'Copy failed',
+  'common.copyId': 'Copy ID',
+  'common.selectAndCopy': 'Select and copy manually',
+  'common.code': 'Code',
+  'common.chooseFile': 'Choose file',
+  'common.noFileChosen': 'No file chosen',
+  'common.unnamed': 'Unnamed',
+  'common.notAvailableYet': 'Not available yet',
+
+  // Relative times, kept short: the context says they are in the past.
+  'time.now': 'now',
+  'time.minutes': '{n}m',
+  'time.hours': '{n}h',
+  'time.days': '{n}d',
+
+  'units.kb': '{size} KB',
+  'units.mb': '{size} MB',
+
+  // ------------------------------------------------------------------- home
+  'home.empty':
+    'Your home feed shows your posts and the people you follow, and what they pass on. Find people under Everyone or People.',
+
+  // --------------------------------------------------------------- everyone
+  'everyone.intro': 'Every post that has reached this device, newest first.',
+  'everyone.empty': 'No posts yet. Connect to peers from the Network section, or write the first one.',
+
+  // ----------------------------------------------------------------- people
+  'people.followById': 'Follow by ID',
+  'people.pasteId': "Paste someone's ID",
+  'people.idToFollow': 'ID to follow',
+  'people.follow': 'Follow',
+  'people.following': 'Following',
+  'people.invalidId': 'That is not a valid ID: IDs are {length} characters long.',
+  'people.ownId': "That's your own ID.",
+  'people.followedSearching': 'Followed. Looking for people who have their posts…',
+  'people.followedWaiting': 'Followed. Their posts appear once a connected peer has them.',
+  'people.empty': 'Nobody here yet. Connect to peers from the Network section, or follow someone by ID.',
+  'people.posts': { one: '{count} post', other: '{count} posts' },
+  'people.followers': { one: '{count} follower', other: '{count} followers' },
+
+  // ----------------------------------------------------------------- person
+  'person.tabPosts': 'Posts',
+  'person.tabReplies': 'Replies',
+  'person.noPosts': 'No posts yet.',
+  'person.noReplies': 'No replies yet.',
+  'person.followingCount': '{count} following',
+  'person.notReached': 'Nothing from this person has reached this device yet.',
+  'person.lookingWithPeers': {
+    one: 'Looking for their posts: {count} peer in their room, connecting…',
+    other: 'Looking for their posts: {count} peers in their room, connecting…',
+  },
+  'person.looking':
+    'Looking for their posts. Nobody who has them is online right now; this page fills in as soon as someone is.',
+
+  // ---------------------------------------------------------------- profile
+  'profile.welcomeTitle': 'Welcome to Wisp',
+  'profile.welcomeText':
+    'There is no account and no server. Your identity is a key pair created in this browser, and posts travel directly between browsers. Pick a name so people recognize you.',
+  'profile.yourProfile': 'Your profile',
+  'profile.name': 'Name',
+  'profile.namePlaceholder': 'Your name',
+  'profile.bio': 'Bio',
+  'profile.bioPlaceholder': 'A few words about you (optional)',
+  'profile.createProfile': 'Create profile',
+  'profile.saved': 'Profile saved.',
+  'profile.linkExisting': 'Link to an existing account',
+  'profile.restoreBackup': 'Restore from a backup',
+  'profile.noProfileYet': 'No profile yet',
+  'profile.editOnMain': 'Edit your profile on your main device.',
+  'profile.yourId': 'Your ID',
+  'profile.idIsPublicKey': 'Your ID is your public key. Share it so people can follow you.',
+  'profile.keysHere':
+    'Your keys exist only in this browser (profile slot “{profile}”). Clearing this site’s data deletes your identity unless you have a backup.',
+  'profile.deviceKeyHere':
+    'This browser holds a device key of its own (profile slot “{profile}”), not your main key. Clearing this site’s data removes it from this browser; your identity stays on your main device.',
+  'profile.yourPosts': 'Your posts',
+  'profile.nothingPosted': "You haven't posted yet.",
+
+  // --------------------------------------------------------------- composer
+  'composer.newPost': 'New post',
+  'composer.reply': 'Reply',
+  'composer.quote': 'Quote',
+  'composer.postPlaceholder': "What's on your mind?",
+  'composer.replyPlaceholder': 'Write a reply',
+  'composer.quotePlaceholder': 'Add something of your own',
+  'composer.post': 'Post',
+  'composer.rewisp': 'Rewisp',
+  'composer.preparing': 'Preparing…',
+  'composer.replyDialogTitle': 'Reply',
+  'composer.quoteDialogTitle': 'Rewisp with a comment',
+  'composer.replyingTo': 'Replying to {name}',
+  'composer.them': 'them',
+  'composer.sensitive': 'Sensitive',
+  'composer.addImages': 'Add images',
+  'composer.addImagesHint': 'Add images (or paste, or drop them here)',
+  'composer.sendHint': 'Ctrl/⌘ + Enter to send',
+  'composer.yourImages': 'Your images: {size}',
+  'composer.addsThis': 'this one adds {size}',
+  'composer.gifNote': 'GIFs are posted as a still picture: only the first frame.',
+  'composer.onlyImages': 'Only images can be attached.',
+  'composer.upToImages': { one: 'Up to {count} image per post.', other: 'Up to {count} images per post.' },
+  'composer.alreadyAttached': 'This image is already attached.',
+  'composer.imageFailed': '{name}: {reason}',
+  'composer.unnamedImage': 'Image',
+  'composer.tooLong': 'Too long to post with these images: shorten the text or the image descriptions.',
+  'composer.couldNotSaveImages': 'Could not save the images: {reason}',
+  'composer.imageLabel': 'image {n}',
+  'composer.preparingImage': 'Preparing {label}',
+  'composer.removeImage': 'Remove {label}',
+  'composer.moveEarlier': 'Move {label} earlier',
+  'composer.moveLater': 'Move {label} later',
+  'composer.altAdd': '+ ALT',
+  'composer.altSet': 'ALT ✓',
+  'composer.describeImage': 'Describe this image',
+  'composer.altPlaceholder': "What does it show? People who can't see it will hear this.",
+  'composer.altLabel': 'Image description',
+
+  // ------------------------------------------------------------------ posts
+  'posts.replyAction': 'Reply ({replies} here)',
+  'posts.rewispAction': 'Rewisp, or quote',
+  'posts.rewispedAction': 'Rewisped: pass it on again, undo, or quote',
+  'posts.undoRewisp': 'Undo rewisp',
+  'posts.like': 'Like',
+  'posts.unlike': 'Unlike',
+
+  // ----------------------------------------------------------------- thread
+  'thread.replies': { one: '{count} reply', other: '{count} replies' },
+  'thread.repliesHere': { one: '{count} reply here', other: '{count} replies here' },
+  'thread.repliesHeading': 'Replies',
+  'thread.noReplies':
+    'No replies have reached this device. Replies live in the log of whoever wrote them, so some may still be on their way.',
+  'thread.replyingTo': 'Replying to ',
+  'thread.rewispedBy': '{name} rewisped',
+  'thread.rewispedByTwo': '{first} and {second} rewisped',
+  'thread.rewispedByMany': { one: '{first} and {count} other rewisped', other: '{first} and {count} others rewisped' },
+  'thread.missingLooking': 'Looking for this post. It appears here as soon as someone who has it is online.',
+  'thread.missingNotYet': 'This post hasn’t reached this device yet.',
+
+  // ----------------------------------------------------------------- images
+  'images.image': 'Image',
+  'images.imageOf': 'Image {n} of {count}',
+  'images.open': 'Open {label}',
+  'images.alt': 'ALT',
+  'images.sensitive': 'Sensitive content',
+
+  // ------------------------------------------------------- network: toggles
+  'network.discovery': 'Discovery',
+  'network.internet': 'Internet',
+  'network.internetDesc':
+    'Find peers through public WebTorrent trackers. Trackers see your IP address and that you use this app, never your posts.',
+  'network.rooms': 'Author rooms',
+  'network.roomsDesc':
+    'Find the people you follow: join a tracker room for each of them (and for yourself), where everyone who has their posts meets. Trackers learn whose posts your IP address is interested in.',
+  'network.local': 'Tabs in this browser',
+  'network.localDesc':
+    'Connect to other tabs of this browser. Open the app with ?profile=<name> to give a tab its own identity.',
+
+  // -------------------------------------------------------- network: images
+  'network.images': 'Images',
+  'network.imagesTitle': 'Download images of people you follow in the background',
+  'network.imagesDesc':
+    'Keeps their images on this device, so they show at once and you can pass them on while they are offline. Images on screen always load. Browsers other than Chrome and Edge don’t say when you are on mobile data.',
+  'network.imagesAlways': 'Always',
+  'network.imagesUnmetered': 'Not on mobile data',
+  'network.imagesNever': 'Never',
+  'network.imagesUsage':
+    'Stored here: {total}, of which {cached} are images of people you don’t follow (kept up to {cap}).',
+
+  // -------------------------------------------------------- network: invite
+  'network.invite': 'Invite codes',
+  'network.inviteDesc':
+    'Connect to someone directly, with no server at all: swap two codes over chat, email or anything else.',
+  'network.createInvite': 'Create invite',
+  'network.haveInvite': 'I have an invite',
+  'network.creatingInvite': 'Creating invite…',
+  'network.inviteFailed': 'Could not create an invite: {reason}',
+  'network.sendInvite': 'Send this invite code to the other person:',
+  'network.pasteTheirReply': 'Paste the reply code they send back:',
+  'network.theirReplyPlaceholder': 'Paste their reply code here',
+  'network.pasteInvite': 'Paste the invite code you received:',
+  'network.invitePlaceholder': 'Paste the invite code here',
+  'network.createReplyCode': 'Create reply code',
+  'network.sendReplyCode': 'Send this reply code back to the person who invited you:',
+  'network.connect': 'Connect',
+  'network.connecting': 'Connecting…',
+  'network.waitingForPaste': 'Waiting for them to paste your reply…',
+  'network.connected': 'Connected.',
+  'network.connectionFailed': 'The connection was cancelled or could not be established.',
+  'network.step': '{number}.',
+
+  // --------------------------------------------------------- network: relay
+  'network.relay': 'Relay',
+  'network.relayDesc':
+    'Most connections go straight to the other person. A relay is for the rest: peers whose network allows no direct connection. It has to be your own — self-hosted, or a service you pay for. Nothing here is shared with peers.',
+  'network.relayAddress': 'Relay address',
+  'network.relayAddressHelp':
+    'One per line. “turns:” is encrypted; on port 443 it looks like any other HTTPS connection.',
+  'network.relayUserName': 'User name',
+  'network.relayPassword': 'Password',
+  'network.relayOnly': 'Connect only through the relay',
+  'network.relayOnlyDesc':
+    'Peers see the relay’s address instead of yours, and connections work on a network that blocks direct ones. Everything you send and receive passes through that one server: slower, and its operator can see whom you talk to and how much, though not what you say — posts and messages stay encrypted end to end.',
+  'network.relayOnlyNeeds': ' Needs a relay above, with its user name and password.',
+  'network.testRelay': 'Test relay',
+  'network.testingRelay': 'Testing…',
+  'network.relaySaved': 'Saved. New connections use the relay when a direct one fails.',
+  'network.relaySavedOnly': 'Saved. New connections use the relay and nothing else.',
+  'network.relaySavedNone': 'Saved. No relay: connections are direct, as before.',
+  'network.notSaved': 'Not saved yet.',
+
+  // -------------------------------------------------------- network: status
+  'network.trackers': 'Trackers',
+  'network.internetOff': 'Internet discovery is off.',
+  'network.trackerOpen': 'connected',
+  'network.trackerConnecting': 'connecting…',
+  'network.trackerClosed': 'disconnected',
+
+  'network.authorRooms': 'Author rooms ({count})',
+  'network.authorRoomsDesc':
+    'Tracker rooms where the people who have someone’s posts meet. “Connected” counts peers you are linked to that have them.',
+  'network.roomsOff': 'Author rooms are off.',
+  'network.noRooms': 'No rooms yet.',
+  'network.roomConnected': '{count} connected',
+  'network.roomOthers': '{count} in room',
+  'network.roomOthersUnknown': '? in room',
+  'network.reasonOwn': 'your room',
+  'network.reasonViewing': 'viewing',
+  'network.reasonFollow': 'following',
+  'network.reasonRef': 'a post someone passed on',
+  'network.reasonRecent': 'viewed recently',
+  'network.reasonLeaving': 'leaving',
+
+  'network.peersTitle': 'Peers ({count})',
+  'network.noPeers': 'No peers connected yet.',
+  'network.handshaking': 'Handshaking…',
+  'network.sourceInternet': 'internet',
+  'network.sourceLocal': 'this browser',
+  'network.sourceManual': 'invite',
+  'network.sourceUnknown': 'unknown',
+  'network.viaYourRoom': 'via your room',
+  'network.viaRoom': 'via {name}’s room',
+
+  'network.thisDevice': 'This device',
+  'network.storedMessages': {
+    one: '{messages} from {count} person stored in this browser.',
+    other: '{messages} from {count} people stored in this browser.',
+  },
+  'network.messages': { one: '{count} message', other: '{count} messages' },
+
+  // ----------------------------------------------------------------- backup
+  'backup.title': 'Backup',
+  'backup.onMainDevice':
+    'Backups are made on your main device, which holds your main key. A backup holds what you posted from every device.',
+  'backup.intro':
+    'A backup file holds your keys, your posts, likes and follows, and your images, encrypted with a password you choose. Use it to get your identity back if this browser’s data is lost, or to move it to another device.',
+  'backup.none': 'No backup yet. If this browser’s data is lost, so is your identity.',
+  'backup.outOfDate': 'Last backup: {date}. You have posted, liked or followed since, so it is out of date.',
+  'backup.upToDate': 'Last backup: {date}. It is up to date.',
+  'backup.download': 'Download backup',
+  'backup.restore': 'Restore from a backup',
+  'backup.downloadTitle': 'Download a backup',
+  'backup.downloadIntro':
+    'Choose a password to encrypt the file. Anyone with the file and the password can post as you, and a forgotten password can’t be recovered: a long phrase you will remember works best.',
+  'backup.password': 'Password',
+  'backup.passwordHelp': 'At least {min} characters',
+  'backup.repeatPassword': 'Repeat the password',
+  'backup.tooShort': 'Use at least {min} characters.',
+  'backup.mismatch': 'The two passwords are different.',
+  'backup.encrypting': 'Encrypting…',
+  'backup.downloadAction': 'Download',
+  'backup.downloaded': 'Backup downloaded. Keep it somewhere other than this device.',
+  'backup.downloadedMissing': {
+    one: 'Backup downloaded. Keep it somewhere other than this device. {count} image of your posts is not in this browser and could not be included.',
+    other:
+      'Backup downloaded. Keep it somewhere other than this device. {count} images of your posts are not in this browser and could not be included.',
+  },
+  'backup.couldNotMake': 'Could not make the backup: {reason}',
+  'backup.restoreTitle': 'Restore from a backup',
+  'backup.restoreIntro': 'Choose a backup file downloaded from Wisp, and enter the password it was made with.',
+  'backup.fileTooLarge': 'This file is too large to be a Wisp backup.',
+  'backup.couldNotRead': 'Could not read the backup: {reason}',
+  'backup.couldNotRestore': 'Could not restore the backup: {reason}',
+  'backup.summary': 'Backup of <b>{name}</b> ({id}), made on {date}: {posts} and {images}.',
+  'backup.unnamedIdentity': 'an unnamed identity',
+  'backup.posts': { one: '{count} post', other: '{count} posts' },
+  'backup.images': { one: '{count} image', other: '{count} images' },
+  'backup.sameIdentity': 'This is the identity already in this browser. Restoring adds whatever in the backup is missing here.',
+  'backup.replaces':
+    'This replaces the identity in this browser, {name} ({id}). Download a backup of it first if you want to keep it: without one it is lost.',
+  'backup.oneAtATime':
+    'Use an identity on one device at a time: after restoring, stop using it in the browser this backup came from. If you posted from there after {date}, wait until those posts appear here before you post, so the two devices don’t write conflicting versions of your log.',
+  'backup.decrypting': 'Decrypting…',
+  'backup.openBackup': 'Open backup',
+  'backup.restoring': 'Restoring…',
+  'backup.restoreAction': 'Restore',
+  'backup.replaceAndRestore': 'Replace and restore',
+  'backup.restored': 'Identity restored from the backup.',
+
+  // ---------------------------------------------------------------- devices
+  'devices.title': 'Devices',
+  'devices.removedWarning':
+    'This browser was removed from your devices on your main device. What you post here no longer shows as yours. To use it again, clear this site’s data and link it again.',
+  'devices.mainIntro':
+    'Use Wisp as yourself on your other phones and computers. Each device gets a key of its own; your posts, likes and follows from all of them show as yours.',
+  'devices.linkedIntro':
+    'This browser is one of your devices. Your main device adds and removes devices, and your profile and backups are managed there.',
+  'devices.mainDevice': 'Main device',
+  'devices.holdsMainKey': 'Holds your main key',
+  'devices.addedOn': 'Added {date}',
+  'devices.thisDevice': 'This device',
+  'devices.add': 'Add a device',
+  'devices.addTitle': 'Add a device',
+  'devices.addIntro':
+    'On the new phone or computer, open Wisp and choose <b>Link to an existing account</b> on the welcome page. It shows a code: enter it here. Keep both devices on this page until they have found each other.',
+  'devices.codeLabel': 'Code from the new device',
+  'devices.badCode': 'The code has {length} letters and digits, as the new device shows it.',
+  'devices.looking': 'Looking for the new device…',
+  'devices.linkDevice': 'Link device',
+  'devices.couldNotAdd': 'Could not add the device: {reason}',
+  'devices.nowYours': '{name} is now one of your devices.',
+  'devices.removeTitle': 'Remove {name}?',
+  'devices.removeIntro':
+    'What it posted so far stays. Anything it posts from now on won’t show as yours. Do this for a device you no longer use, or one that was lost or stolen.',
+  'devices.removed': '{name} was removed.',
+  'devices.couldNotRemove': 'Could not remove the device: {reason}',
+  'devices.linkTitle': 'Link to an existing account',
+  'devices.linkIntro':
+    'Use the identity you already have on another device. That device stays your main device: it holds your main key and links this one. This browser gets a key of its own.',
+  'devices.nameLabel': 'Name of this device',
+  'devices.nameHelp': 'Shown in your list of devices',
+  'devices.showCode': 'Show code',
+  'devices.showNewCode': 'Show a new code',
+  'devices.codeIntro':
+    'On your main device, open <b>Profile → Devices → Add a device</b> and enter this code. It works once, for the next 10 minutes.',
+  'devices.waitingForMain': 'Waiting for your main device…',
+  'devices.linkingFailed': 'Linking failed: {reason}',
+  'devices.thisBrowserLinked': 'This browser is now one of your devices.',
+  'devices.nameOn': '{browser} on {system}',
+  'devices.newDevice': 'New device',
+
+  // ---------------------------------------------------------------- actions
+  'actions.removedDevice': 'This browser was removed from your devices: what you post here no longer shows as yours.',
+  'actions.editOnMain': 'Edit your profile on your main device.',
+  'actions.couldNotPublish': 'Could not publish: {reason}',
+
+  // -------------------------------------------------------------- startup
+  'boot.invalidProfile': 'Invalid profile name',
+  'boot.invalidProfileText': 'Use 1–32 letters, digits, "-" or "_", e.g. ?profile=alice.',
+  'boot.insecure': 'A secure connection is required',
+  'boot.insecureText': 'Open this app over HTTPS, or on http://localhost while developing.',
+  'boot.unsupported': 'This browser is not supported',
+  'boot.unsupportedText':
+    'Wisp needs Ed25519 and X25519 in the Web Crypto API. Use a current version of Chrome, Edge, Firefox or Safari.',
+  'boot.alreadyOpen': 'Already open in another tab',
+  'boot.alreadyOpenText':
+    'The profile "{profile}" is open in another tab of this browser. Use that tab, or open a different profile by adding ?profile=<name> to the address.',
+  'boot.failed': 'Something went wrong while starting',
+
+  // ----------------------------------------------------------------- errors
+  // Backup (src/core/backup.js)
+  'errors.backup.damaged': 'This backup file is damaged or incomplete.',
+  'errors.backup.notMainDevice': 'Backups are made on your main device: this device doesn’t hold your main key.',
+  'errors.backup.passwordTooShort': 'Use a password of at least {min} characters.',
+  'errors.backup.keysNotExportable': 'This browser won’t export your keys, so they can’t be backed up.',
+  'errors.backup.tooLarge': 'This file is too large to be a Wisp backup.',
+  'errors.backup.notABackup': 'This is not a Wisp backup file.',
+  'errors.backup.wrongPassword': 'Wrong password, or the file is damaged.',
+  'errors.backup.newerVersion': 'This backup was made by a newer version of Wisp. Update this page (reload it) and try again.',
+  'errors.backup.forked':
+    'This browser already holds a different version of this identity’s log. Restoring would fork it, so nothing was changed.',
+
+  // Pairing (src/net/pairing.js)
+  'errors.pairing.cancelled': 'Cancelled.',
+  'errors.pairing.closed': 'The connection to the other device closed.',
+  'errors.pairing.stoppedAnswering': 'The other device stopped answering.',
+  'errors.pairing.unexpected': 'The other device sent something unexpected.',
+  'errors.pairing.wrongCode': 'The other device doesn’t have this code.',
+  'errors.pairing.mainDeviceOnly': 'Devices are added on your main device.',
+  'errors.pairing.invalidKey': 'The other device sent an invalid key.',
+  'errors.pairing.otherIdentity': 'That device belongs to another identity.',
+  'errors.pairing.wasRemoved': 'That device was removed from your identity. Link it again with a new code from its welcome page.',
+  'errors.pairing.invalidIdentity': 'The other device sent an invalid identity.',
+  'errors.pairing.incomplete': 'Not everything arrived from the other device.',
+  'errors.pairing.invalidMessages': 'Some of what the other device sent was invalid.',
+  'errors.pairing.notLinked': 'The other device didn’t link this one.',
+  'errors.pairing.keyMismatch': 'The other device sent a key that doesn’t match its profile.',
+  'errors.pairing.noAnswer': 'No device answered. Check the code, and that both devices are online.',
+  'errors.pairing.badCodeLength': 'A code has {length} letters and digits.',
+  'errors.pairing.discoveryOff': 'Turn on Internet or Tabs connections (Network section) to link a device.',
+  'errors.pairing.failed': 'Linking failed: {reason}',
+
+  // Relay addresses (src/net/turn.js)
+  'errors.turn.empty': 'Empty.',
+  'errors.turn.noScheme': 'Has to start with “turns:” or “turn:”.',
+  'errors.turn.isStun': 'That is a STUN address. A relay is a different service, at a “turns:” or “turn:” address.',
+  'errors.turn.wrongScheme': '“{scheme}:” is not a relay address. Use “turns:” (encrypted) or “turn:”.',
+  'errors.turn.doubleSlash': 'No “//” after “turns:”.',
+  'errors.turn.credentialsInUrl': 'The user name and password go in their own fields, not in the address.',
+  'errors.turn.badTransport': 'After “?” only “transport=udp” or “transport=tcp” is allowed.',
+  'errors.turn.pathInUrl': 'A relay address has nothing after the host and port.',
+  'errors.turn.unclosedBracket': 'The “[” of the IPv6 address is never closed.',
+  'errors.turn.portAfterIpv6': 'Expected “:port” after the IPv6 address.',
+  'errors.turn.tooManyColons': 'Too many “:” — an IPv6 address has to be written in [brackets].',
+  'errors.turn.noHost': 'No host.',
+  'errors.turn.badHost': 'The host has characters that cannot be in one.',
+  'errors.turn.badPort': '“{port}” is not a port number.',
+  'errors.turn.entry': '{entry} — {reason}',
+  'errors.turn.needsCredentials': 'A relay needs a user name and a password.',
+
+  // Testing a relay (src/net/turn.js)
+  'errors.relay.noAddress': 'Fill in a relay address first.',
+  'errors.relay.browserRefused': 'The browser refused the relay: {reason}',
+  'errors.relay.timeout': 'The relay did not answer in time.',
+  'errors.relay.noCandidate': 'The relay gave us no address, without saying why.',
+  'errors.relay.worksAt': 'The relay works. It gave us {address}.',
+  'errors.relay.works': 'The relay works.',
+  'errors.relay.testFailed': 'The test could not be started: {reason}',
+  'errors.relay.400': 'The relay did not understand the request.',
+  'errors.relay.401': 'The relay rejected the user name and password.',
+  'errors.relay.403': 'The relay refused the request.',
+  'errors.relay.437': 'The relay would not open a new allocation. Try again in a moment.',
+  'errors.relay.441': 'The relay rejected the user name and password.',
+  'errors.relay.486': 'The relay says this user’s quota is used up.',
+  'errors.relay.508': 'The relay says it has no capacity left.',
+  'errors.relay.701': 'The relay could not be reached at all: wrong address or port, or something in between is blocking it.',
+  'errors.relay.unknownCode': 'The relay answered with error {code}.',
+
+  // Preparing an image (src/ui/lib)
+  'errors.image.notAnImage': 'Only images can be attached.',
+  'errors.image.unreadable': 'This browser can’t open this image format.',
+  'errors.image.tooManyBytes': 'This file is over {max} MB.',
+  'errors.image.tooManyPixels': 'This image is over {max} megapixels.',
+  'errors.image.emptyImage': 'This image is empty.',
+  'errors.image.noPreview': 'Could not make a preview of this image.',
+  'errors.image.stillTooLarge': 'This image stays too large even at a smaller size.',
+  'errors.image.failed': 'Could not process this image.',
+};

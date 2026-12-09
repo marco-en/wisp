@@ -11,8 +11,18 @@
 
 import { LIMITS } from '../../core/feed.js';
 
-/** A reason an image can't be posted, worded for the person. */
-export class ImageError extends Error {}
+/**
+ * A reason an image can't be posted. `code` says which reason, so the
+ * interface can translate it (src/ui/i18n/errors.js); `message` is the English
+ * wording, which is what shows if a language has no entry for the code.
+ */
+export class ImageError extends Error {
+  constructor(message, code = null, params = {}) {
+    super(message);
+    this.code = code;
+    this.params = params;
+  }
+}
 
 export const IMAGE_RULES = Object.freeze({
   maxFileBytes: 40 * 1024 * 1024,
@@ -51,10 +61,19 @@ export function planImage(width, height) {
   return { display, zoom };
 }
 
-/** Why a source can't be used ({ size, width, height }), as a sentence for the person; null if fine. */
+/**
+ * Why a source can't be used ({ size, width, height }), as an ImageError the
+ * interface can translate; null if it is fine.
+ */
 export function sourceProblem({ size, width, height }) {
-  if (size > IMAGE_RULES.maxFileBytes) return 'This file is over 40 MB.';
-  if (width * height > IMAGE_RULES.maxPixels) return 'This image is over 50 megapixels.';
-  if (!(width >= 1 && height >= 1)) return 'This image is empty.';
+  const mb = IMAGE_RULES.maxFileBytes / (1024 * 1024);
+  const megapixels = IMAGE_RULES.maxPixels / 1_000_000;
+  if (size > IMAGE_RULES.maxFileBytes) {
+    return new ImageError(`This file is over ${mb} MB.`, 'image.tooManyBytes', { max: mb });
+  }
+  if (width * height > IMAGE_RULES.maxPixels) {
+    return new ImageError(`This image is over ${megapixels} megapixels.`, 'image.tooManyPixels', { max: megapixels });
+  }
+  if (!(width >= 1 && height >= 1)) return new ImageError('This image is empty.', 'image.emptyImage');
   return null;
 }

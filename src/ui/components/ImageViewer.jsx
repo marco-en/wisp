@@ -17,10 +17,12 @@ import 'yet-another-react-lightbox/styles.css';
 import 'yet-another-react-lightbox/plugins/captions.css';
 import 'yet-another-react-lightbox/plugins/counter.css';
 import { useBlobUrls, thumbUrl } from '../state/media.js';
+import { useT } from '../i18n/index.jsx';
 
 const HISTORY_KEY = 'wispViewer';
 
 export default function ImageViewer({ images, index, onClose }) {
+  const t = useT();
   const count = images.length;
   const [open, setOpen] = useState(true);
   const current = useRef(index);
@@ -59,7 +61,7 @@ export default function ImageViewer({ images, index, onClose }) {
       // even before that version is here.
       width: largest.width,
       height: largest.height,
-      alt: image.alt ?? (count > 1 ? `Image ${i + 1} of ${count}` : 'Image'),
+      alt: image.alt ?? (count > 1 ? t('images.imageOf', { n: i + 1, count }) : t('images.image')),
       description: image.alt,
       srcSet: srcSet.length ? srcSet : undefined,
     };

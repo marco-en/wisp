@@ -28,17 +28,19 @@ import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useNow } from '../state/useEmitter.js';
-import { splitLinks, timeAgo } from '../lib/format.js';
+import { useI18n, useT } from '../i18n/index.jsx';
+import { splitLinks } from '../lib/format.js';
 import { EmptyState } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 import { PostImages } from './PostImages.jsx';
 import { AuthorLink, FollowIfNot, ShortId } from './people.jsx';
 import { ComposerDialog } from './Composer.jsx';
-import { MissingPost, QuoteCard, ReplyLine, RewispLine, postPath, refOf, repliesLabel } from './thread.jsx';
+import { MissingPost, QuoteCard, ReplyLine, RewispLine, postPath, refOf } from './thread.jsx';
 
 const PAGE_SIZE = 50;
 
 export function PostCard({ entry, rewispedBy = [], highlight = false }) {
+  const { fmt } = useI18n();
   const views = useViews();
   const now = useNow();
   const { ts, body } = entry.msg;
@@ -71,9 +73,9 @@ export function PostCard({ entry, rewispedBy = [], highlight = false }) {
                 variant="body2"
                 color="text.secondary"
                 underline="hover"
-                title={new Date(ts).toLocaleString()}
+                title={fmt.dateTime(ts)}
               >
-                · {timeAgo(sortTime(entry), now)}
+                · {fmt.timeAgo(sortTime(entry), now)}
               </Link>
             </Stack>
             {reply && <ReplyLine to={reply.parent} />}
@@ -94,6 +96,7 @@ export function PostCard({ entry, rewispedBy = [], highlight = false }) {
 
 /** Reply, rewisp and like, each with the count this device can see. */
 function PostActions({ entry, author }) {
+  const { t, fmt } = useI18n();
   const me = useMe();
   const views = useViews();
   const publish = usePublish();
@@ -116,18 +119,18 @@ function PostActions({ entry, author }) {
     <Stack component="footer" direction="row" spacing={1.5} className="post-actions" sx={{ alignItems: 'center' }}>
       <Button
         className="reply"
-        aria-label={`Reply (${repliesLabel(replies)} here)`}
+        aria-label={t('posts.replyAction', { replies: t('thread.replies', { count: replies }) })}
         size="small"
         color="inherit"
         startIcon={<ChatBubbleOutlineIcon />}
         onClick={() => setReplying(true)}
         sx={{ ...action, '&:hover': { color: 'primary.main' } }}
       >
-        <span className="reply-count">{replies}</span>
+        <span className="reply-count">{fmt.number(replies)}</span>
       </Button>
       <Button
         className={rewisped ? 'rewisp on' : 'rewisp'}
-        aria-label={rewisped ? 'Rewisped: pass it on again, undo, or quote' : 'Rewisp, or quote'}
+        aria-label={t(rewisped ? 'posts.rewispedAction' : 'posts.rewispAction')}
         aria-pressed={rewisped}
         size="small"
         color="inherit"
@@ -135,12 +138,12 @@ function PostActions({ entry, author }) {
         onClick={(event) => setMenu(event.currentTarget)}
         sx={{ ...action, ml: 0, color: rewisped ? 'rewisp.main' : 'text.secondary', '&:hover': { color: 'rewisp.main' } }}
       >
-        <span className="rewisp-count">{rewispers.size}</span>
+        <span className="rewisp-count">{fmt.number(rewispers.size)}</span>
       </Button>
       <Menu anchorEl={menu} open={Boolean(menu)} onClose={() => setMenu(null)} className="rewisp-menu">
         <MenuItem className="do-rewisp" onClick={rewisp}>
           <RepeatIcon fontSize="small" sx={{ mr: 1 }} />
-          {rewisped ? 'Undo rewisp' : 'Rewisp'}
+          {t(rewisped ? 'posts.undoRewisp' : 'composer.rewisp')}
         </MenuItem>
         <MenuItem
           className="do-quote"
@@ -150,20 +153,20 @@ function PostActions({ entry, author }) {
           }}
         >
           <FormatQuoteIcon fontSize="small" sx={{ mr: 1 }} />
-          Quote
+          {t('composer.quote')}
         </MenuItem>
       </Menu>
       <Button
         className={liked ? 'like on' : 'like'}
         aria-pressed={liked}
-        aria-label={liked ? 'Unlike' : 'Like'}
+        aria-label={t(liked ? 'posts.unlike' : 'posts.like')}
         size="small"
         color="inherit"
         startIcon={liked ? <FavoriteIcon /> : <FavoriteBorderIcon />}
         onClick={() => publish('like', { target: entry.id, value: !liked })}
         sx={{ ...action, ml: 0, color: liked ? 'like.main' : 'text.secondary', '&:hover': { color: 'like.main' } }}
       >
-        <span className="like-count">{likers.size}</span>
+        <span className="like-count">{fmt.number(likers.size)}</span>
       </Button>
       <FollowIfNot author={author} size="small" />
       {replying && <ComposerDialog replyTo={entry} onClose={() => setReplying(false)} />}
@@ -232,11 +235,12 @@ export function FeedList({ items, emptyText, pageSize = PAGE_SIZE }) {
 }
 
 function MoreButton({ hidden, onClick }) {
+  const t = useT();
   if (hidden) return null;
   return (
     <Box sx={{ textAlign: 'center', mt: 1, mb: 3 }}>
       <Button className="more" variant="outlined" onClick={onClick}>
-        Show more
+        {t('common.showMore')}
       </Button>
     </Box>
   );

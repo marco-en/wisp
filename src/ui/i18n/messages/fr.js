@@ -1,0 +1,475 @@
+// Français. Voir en.js pour les règles d'écriture d'un message.
+//
+// « Wisp » est le nom du produit et ne se traduit pas. « Rewisp » est le verbe
+// propre à l'application (faire passer le message de quelqu'un d'autre) : il
+// reste tel quel, comme « retweet » en son temps, et se conjugue autour.
+
+export const messages = {
+  'nav.home': 'Accueil',
+  'nav.everyone': 'Tout le monde',
+  'nav.people': 'Personnes',
+  'nav.network': 'Réseau',
+  'nav.profile': 'Profil',
+  'nav.sections': 'Sections',
+
+  'shell.network': 'Réseau',
+  'shell.yourProfile': 'Votre profil',
+  'shell.you': 'Vous',
+  'shell.peers': { one: '{count} pair', other: '{count} pairs' },
+
+  'theme.system': 'Thème : système',
+  'theme.light': 'Thème : clair',
+  'theme.dark': 'Thème : sombre',
+
+  'language.label': 'Langue',
+  'language.choose': 'Choisir une langue',
+
+  'common.cancel': 'Annuler',
+  'common.save': 'Enregistrer',
+  'common.remove': 'Retirer',
+  'common.back': 'Retour',
+  'common.done': 'Terminé',
+  'common.startOver': 'Recommencer',
+  'common.showMore': 'Afficher plus',
+  'common.retry': 'Réessayer',
+  'common.show': 'Afficher',
+  'common.copy': 'Copier',
+  'common.copied': 'Copié',
+  'common.copyFailed': 'Copie impossible',
+  'common.copyId': 'Copier l’ID',
+  'common.selectAndCopy': 'Sélectionnez et copiez à la main',
+  'common.code': 'Code',
+  'common.chooseFile': 'Choisir un fichier',
+  'common.noFileChosen': 'Aucun fichier choisi',
+  'common.unnamed': 'Sans nom',
+  'common.notAvailableYet': 'Pas encore disponible',
+
+  'time.now': 'à l’instant',
+  'time.minutes': '{n} min',
+  'time.hours': '{n} h',
+  'time.days': '{n} j',
+
+  'units.kb': '{size} Ko',
+  'units.mb': '{size} Mo',
+
+  'home.empty':
+    'Votre fil d’accueil montre vos messages et ceux des personnes que vous suivez, ainsi que ce qu’elles font passer. Trouvez des personnes dans Tout le monde ou Personnes.',
+
+  'everyone.intro': 'Tous les messages parvenus à cet appareil, du plus récent au plus ancien.',
+  'everyone.empty':
+    'Aucun message pour l’instant. Connectez-vous à des pairs depuis la section Réseau, ou écrivez le premier.',
+
+  'people.followById': 'Suivre par ID',
+  'people.pasteId': 'Collez l’ID de quelqu’un',
+  'people.idToFollow': 'ID à suivre',
+  'people.follow': 'Suivre',
+  'people.following': 'Suivi',
+  'people.invalidId': 'Ce n’est pas un ID valide : un ID fait {length} caractères.',
+  'people.ownId': 'C’est votre propre ID.',
+  'people.followedSearching': 'Suivi. Recherche de personnes qui ont ses messages…',
+  'people.followedWaiting': 'Suivi. Ses messages apparaîtront dès qu’un pair connecté les aura.',
+  'people.empty':
+    'Personne ici pour l’instant. Connectez-vous à des pairs depuis la section Réseau, ou suivez quelqu’un par son ID.',
+  'people.posts': { one: '{count} message', other: '{count} messages' },
+  'people.followers': { one: '{count} abonné', other: '{count} abonnés' },
+
+  'person.tabPosts': 'Messages',
+  'person.tabReplies': 'Réponses',
+  'person.noPosts': 'Aucun message pour l’instant.',
+  'person.noReplies': 'Aucune réponse pour l’instant.',
+  'person.followingCount': '{count} abonnements',
+  'person.notReached': 'Rien de cette personne n’est encore parvenu à cet appareil.',
+  'person.lookingWithPeers': {
+    one: 'Recherche de ses messages : {count} pair dans son salon, connexion…',
+    other: 'Recherche de ses messages : {count} pairs dans son salon, connexion…',
+  },
+  'person.looking':
+    'Recherche de ses messages. Personne qui les a n’est en ligne pour l’instant ; cette page se remplira dès que ce sera le cas.',
+
+  'profile.welcomeTitle': 'Bienvenue sur Wisp',
+  'profile.welcomeText':
+    'Il n’y a ni compte ni serveur. Votre identité est une paire de clés créée dans ce navigateur, et les messages voyagent directement d’un navigateur à l’autre. Choisissez un nom pour qu’on vous reconnaisse.',
+  'profile.yourProfile': 'Votre profil',
+  'profile.name': 'Nom',
+  'profile.namePlaceholder': 'Votre nom',
+  'profile.bio': 'Bio',
+  'profile.bioPlaceholder': 'Quelques mots sur vous (facultatif)',
+  'profile.createProfile': 'Créer le profil',
+  'profile.saved': 'Profil enregistré.',
+  'profile.linkExisting': 'Associer à un compte existant',
+  'profile.restoreBackup': 'Restaurer depuis une sauvegarde',
+  'profile.noProfileYet': 'Pas encore de profil',
+  'profile.editOnMain': 'Modifiez votre profil sur votre appareil principal.',
+  'profile.yourId': 'Votre ID',
+  'profile.idIsPublicKey': 'Votre ID est votre clé publique. Partagez-le pour qu’on puisse vous suivre.',
+  'profile.keysHere':
+    'Vos clés n’existent que dans ce navigateur (emplacement de profil « {profile} »). Effacer les données de ce site supprime votre identité, sauf si vous avez une sauvegarde.',
+  'profile.deviceKeyHere':
+    'Ce navigateur détient sa propre clé d’appareil (emplacement de profil « {profile} »), pas votre clé principale. Effacer les données de ce site la retire de ce navigateur ; votre identité reste sur votre appareil principal.',
+  'profile.yourPosts': 'Vos messages',
+  'profile.nothingPosted': 'Vous n’avez rien publié pour l’instant.',
+
+  'composer.newPost': 'Nouveau message',
+  'composer.reply': 'Répondre',
+  'composer.quote': 'Citer',
+  'composer.postPlaceholder': 'À quoi pensez-vous ?',
+  'composer.replyPlaceholder': 'Écrire une réponse',
+  'composer.quotePlaceholder': 'Ajoutez quelque chose de votre part',
+  'composer.post': 'Publier',
+  'composer.rewisp': 'Rewisp',
+  'composer.preparing': 'Préparation…',
+  'composer.replyDialogTitle': 'Répondre',
+  'composer.quoteDialogTitle': 'Rewisp avec un commentaire',
+  'composer.replyingTo': 'En réponse à {name}',
+  'composer.them': 'cette personne',
+  'composer.sensitive': 'Sensible',
+  'composer.addImages': 'Ajouter des images',
+  'composer.addImagesHint': 'Ajouter des images (ou collez-les, ou déposez-les ici)',
+  'composer.sendHint': 'Ctrl/⌘ + Entrée pour envoyer',
+  'composer.yourImages': 'Vos images : {size}',
+  'composer.addsThis': 'celle-ci ajoute {size}',
+  'composer.gifNote': 'Les GIF sont publiés en image fixe : seule la première image.',
+  'composer.onlyImages': 'Seules des images peuvent être jointes.',
+  'composer.upToImages': {
+    one: 'Jusqu’à {count} image par message.',
+    other: 'Jusqu’à {count} images par message.',
+  },
+  'composer.alreadyAttached': 'Cette image est déjà jointe.',
+  'composer.imageFailed': '{name} : {reason}',
+  'composer.unnamedImage': 'Image',
+  'composer.tooLong':
+    'Trop long pour être publié avec ces images : raccourcissez le texte ou les descriptions des images.',
+  'composer.couldNotSaveImages': 'Impossible d’enregistrer les images : {reason}',
+  'composer.imageLabel': 'image {n}',
+  'composer.preparingImage': 'Préparation de l’{label}',
+  'composer.removeImage': 'Retirer l’{label}',
+  'composer.moveEarlier': 'Déplacer l’{label} vers le début',
+  'composer.moveLater': 'Déplacer l’{label} vers la fin',
+  'composer.altAdd': '+ ALT',
+  'composer.altSet': 'ALT ✓',
+  'composer.describeImage': 'Décrire cette image',
+  'composer.altPlaceholder': 'Que montre-t-elle ? Les personnes qui ne la voient pas entendront ceci.',
+  'composer.altLabel': 'Description de l’image',
+
+  'posts.replyAction': 'Répondre ({replies} ici)',
+  'posts.rewispAction': 'Rewisp, ou citer',
+  'posts.rewispedAction': 'Rewispé : faire passer à nouveau, annuler, ou citer',
+  'posts.undoRewisp': 'Annuler le rewisp',
+  'posts.like': 'J’aime',
+  'posts.unlike': 'Je n’aime plus',
+
+  'thread.replies': { one: '{count} réponse', other: '{count} réponses' },
+  'thread.repliesHere': { one: '{count} réponse ici', other: '{count} réponses ici' },
+  'thread.repliesHeading': 'Réponses',
+  'thread.noReplies':
+    'Aucune réponse n’est parvenue à cet appareil. Les réponses vivent dans le journal de qui les a écrites, certaines sont peut-être encore en route.',
+  'thread.replyingTo': 'En réponse à ',
+  'thread.rewispedBy': '{name} a rewispé',
+  'thread.rewispedByTwo': '{first} et {second} ont rewispé',
+  'thread.rewispedByMany': {
+    one: '{first} et {count} autre ont rewispé',
+    other: '{first} et {count} autres ont rewispé',
+  },
+  'thread.missingLooking':
+    'Recherche de ce message. Il apparaîtra ici dès que quelqu’un qui l’a sera en ligne.',
+  'thread.missingNotYet': 'Ce message n’est pas encore parvenu à cet appareil.',
+
+  'images.image': 'Image',
+  'images.imageOf': 'Image {n} sur {count}',
+  'images.open': 'Ouvrir {label}',
+  'images.alt': 'ALT',
+  'images.sensitive': 'Contenu sensible',
+
+  'network.discovery': 'Découverte',
+  'network.internet': 'Internet',
+  'network.internetDesc':
+    'Trouver des pairs via des trackers WebTorrent publics. Les trackers voient votre adresse IP et le fait que vous utilisez cette application, jamais vos messages.',
+  'network.rooms': 'Salons d’auteur',
+  'network.roomsDesc':
+    'Trouver les personnes que vous suivez : rejoindre un salon de tracker pour chacune d’elles (et pour vous), où se retrouvent tous ceux qui ont leurs messages. Les trackers apprennent à quels auteurs votre adresse IP s’intéresse.',
+  'network.local': 'Onglets de ce navigateur',
+  'network.localDesc':
+    'Se connecter aux autres onglets de ce navigateur. Ouvrez l’application avec ?profile=<nom> pour donner à un onglet sa propre identité.',
+
+  'network.images': 'Images',
+  'network.imagesTitle': 'Télécharger en arrière-plan les images des personnes que vous suivez',
+  'network.imagesDesc':
+    'Garde leurs images sur cet appareil : elles s’affichent aussitôt et vous pouvez les faire passer même quand ces personnes sont hors ligne. Les images à l’écran se chargent toujours. Les navigateurs autres que Chrome et Edge ne disent pas si vous êtes sur les données mobiles.',
+  'network.imagesAlways': 'Toujours',
+  'network.imagesUnmetered': 'Pas sur les données mobiles',
+  'network.imagesNever': 'Jamais',
+  'network.imagesUsage':
+    'Stocké ici : {total}, dont {cached} d’images de personnes que vous ne suivez pas (conservées jusqu’à {cap}).',
+
+  'network.invite': 'Codes d’invitation',
+  'network.inviteDesc':
+    'Connectez-vous directement à quelqu’un, sans aucun serveur : échangez deux codes par messagerie, e-mail ou n’importe quel autre moyen.',
+  'network.createInvite': 'Créer une invitation',
+  'network.haveInvite': 'J’ai une invitation',
+  'network.creatingInvite': 'Création de l’invitation…',
+  'network.inviteFailed': 'Impossible de créer une invitation : {reason}',
+  'network.sendInvite': 'Envoyez ce code d’invitation à l’autre personne :',
+  'network.pasteTheirReply': 'Collez le code de réponse qu’elle vous renvoie :',
+  'network.theirReplyPlaceholder': 'Collez son code de réponse ici',
+  'network.pasteInvite': 'Collez le code d’invitation que vous avez reçu :',
+  'network.invitePlaceholder': 'Collez le code d’invitation ici',
+  'network.createReplyCode': 'Créer le code de réponse',
+  'network.sendReplyCode': 'Renvoyez ce code de réponse à la personne qui vous a invité :',
+  'network.connect': 'Se connecter',
+  'network.connecting': 'Connexion…',
+  'network.waitingForPaste': 'En attente qu’elle colle votre réponse…',
+  'network.connected': 'Connecté.',
+  'network.connectionFailed': 'La connexion a été annulée ou n’a pas pu être établie.',
+  'network.step': '{number}.',
+
+  'network.relay': 'Relais',
+  'network.relayDesc':
+    'La plupart des connexions vont directement à l’autre personne. Un relais sert pour le reste : les pairs dont le réseau n’autorise aucune connexion directe. Il doit être le vôtre — auto-hébergé, ou un service que vous payez. Rien ici n’est partagé avec les pairs.',
+  'network.relayAddress': 'Adresse du relais',
+  'network.relayAddressHelp':
+    'Une par ligne. « turns: » est chiffré ; sur le port 443, cela ressemble à n’importe quelle connexion HTTPS.',
+  'network.relayUserName': 'Nom d’utilisateur',
+  'network.relayPassword': 'Mot de passe',
+  'network.relayOnly': 'Se connecter uniquement via le relais',
+  'network.relayOnlyDesc':
+    'Les pairs voient l’adresse du relais au lieu de la vôtre, et les connexions fonctionnent même sur un réseau qui bloque les connexions directes. Tout ce que vous envoyez et recevez passe par ce seul serveur : plus lent, et son exploitant peut voir à qui vous parlez et combien, mais pas ce que vous dites — messages et discussions restent chiffrés de bout en bout.',
+  'network.relayOnlyNeeds': ' Nécessite un relais ci-dessus, avec son nom d’utilisateur et son mot de passe.',
+  'network.testRelay': 'Tester le relais',
+  'network.testingRelay': 'Test…',
+  'network.relaySaved':
+    'Enregistré. Les nouvelles connexions utilisent le relais quand une connexion directe échoue.',
+  'network.relaySavedOnly': 'Enregistré. Les nouvelles connexions utilisent le relais et rien d’autre.',
+  'network.relaySavedNone': 'Enregistré. Pas de relais : les connexions sont directes, comme avant.',
+  'network.notSaved': 'Pas encore enregistré.',
+
+  'network.trackers': 'Trackers',
+  'network.internetOff': 'La découverte par Internet est désactivée.',
+  'network.trackerOpen': 'connecté',
+  'network.trackerConnecting': 'connexion…',
+  'network.trackerClosed': 'déconnecté',
+
+  'network.authorRooms': 'Salons d’auteur ({count})',
+  'network.authorRoomsDesc':
+    'Salons de tracker où se retrouvent les personnes qui ont les messages de quelqu’un. « Connectés » compte les pairs auxquels vous êtes relié et qui les ont.',
+  'network.roomsOff': 'Les salons d’auteur sont désactivés.',
+  'network.noRooms': 'Aucun salon pour l’instant.',
+  'network.roomConnected': { one: '{count} connecté', other: '{count} connectés' },
+  'network.roomOthers': '{count} dans le salon',
+  'network.roomOthersUnknown': '? dans le salon',
+  'network.reasonOwn': 'votre salon',
+  'network.reasonViewing': 'consulté',
+  'network.reasonFollow': 'suivi',
+  'network.reasonRef': 'un message que quelqu’un a fait passer',
+  'network.reasonRecent': 'consulté récemment',
+  'network.reasonLeaving': 'en cours de sortie',
+
+  'network.peersTitle': 'Pairs ({count})',
+  'network.noPeers': 'Aucun pair connecté pour l’instant.',
+  'network.handshaking': 'Poignée de main…',
+  'network.sourceInternet': 'internet',
+  'network.sourceLocal': 'ce navigateur',
+  'network.sourceManual': 'invitation',
+  'network.sourceUnknown': 'inconnu',
+  'network.viaYourRoom': 'via votre salon',
+  'network.viaRoom': 'via le salon de {name}',
+
+  'network.thisDevice': 'Cet appareil',
+  'network.storedMessages': {
+    one: '{messages} de {count} personne stockés dans ce navigateur.',
+    other: '{messages} de {count} personnes stockés dans ce navigateur.',
+  },
+  'network.messages': { one: '{count} message', other: '{count} messages' },
+
+  'backup.title': 'Sauvegarde',
+  'backup.onMainDevice':
+    'Les sauvegardes se font sur votre appareil principal, celui qui détient votre clé principale. Une sauvegarde contient ce que vous avez publié depuis tous vos appareils.',
+  'backup.intro':
+    'Un fichier de sauvegarde contient vos clés, vos messages, vos j’aime et vos abonnements, ainsi que vos images, chiffrés avec un mot de passe de votre choix. Servez-vous-en pour retrouver votre identité si les données de ce navigateur sont perdues, ou pour la déplacer vers un autre appareil.',
+  'backup.none': 'Aucune sauvegarde. Si les données de ce navigateur sont perdues, votre identité l’est aussi.',
+  'backup.outOfDate':
+    'Dernière sauvegarde : {date}. Vous avez publié, aimé ou suivi depuis, elle n’est donc plus à jour.',
+  'backup.upToDate': 'Dernière sauvegarde : {date}. Elle est à jour.',
+  'backup.download': 'Télécharger une sauvegarde',
+  'backup.restore': 'Restaurer depuis une sauvegarde',
+  'backup.downloadTitle': 'Télécharger une sauvegarde',
+  'backup.downloadIntro':
+    'Choisissez un mot de passe pour chiffrer le fichier. Quiconque a le fichier et le mot de passe peut publier en votre nom, et un mot de passe oublié est irrécupérable : une longue phrase dont vous vous souviendrez est la meilleure option.',
+  'backup.password': 'Mot de passe',
+  'backup.passwordHelp': 'Au moins {min} caractères',
+  'backup.repeatPassword': 'Répétez le mot de passe',
+  'backup.tooShort': 'Utilisez au moins {min} caractères.',
+  'backup.mismatch': 'Les deux mots de passe sont différents.',
+  'backup.encrypting': 'Chiffrement…',
+  'backup.downloadAction': 'Télécharger',
+  'backup.downloaded': 'Sauvegarde téléchargée. Conservez-la ailleurs que sur cet appareil.',
+  'backup.downloadedMissing': {
+    one: 'Sauvegarde téléchargée. Conservez-la ailleurs que sur cet appareil. {count} image de vos messages n’est pas dans ce navigateur et n’a pas pu être incluse.',
+    other:
+      'Sauvegarde téléchargée. Conservez-la ailleurs que sur cet appareil. {count} images de vos messages ne sont pas dans ce navigateur et n’ont pas pu être incluses.',
+  },
+  'backup.couldNotMake': 'Impossible de faire la sauvegarde : {reason}',
+  'backup.restoreTitle': 'Restaurer depuis une sauvegarde',
+  'backup.restoreIntro':
+    'Choisissez un fichier de sauvegarde téléchargé depuis Wisp, et saisissez le mot de passe avec lequel il a été fait.',
+  'backup.fileTooLarge': 'Ce fichier est trop volumineux pour être une sauvegarde Wisp.',
+  'backup.couldNotRead': 'Impossible de lire la sauvegarde : {reason}',
+  'backup.couldNotRestore': 'Impossible de restaurer la sauvegarde : {reason}',
+  'backup.summary': 'Sauvegarde de <b>{name}</b> ({id}), faite le {date} : {posts} et {images}.',
+  'backup.unnamedIdentity': 'une identité sans nom',
+  'backup.posts': { one: '{count} message', other: '{count} messages' },
+  'backup.images': { one: '{count} image', other: '{count} images' },
+  'backup.sameIdentity':
+    'C’est l’identité déjà présente dans ce navigateur. La restauration ajoute ce qui manque ici.',
+  'backup.replaces':
+    'Cela remplace l’identité de ce navigateur, {name} ({id}). Téléchargez-en d’abord une sauvegarde si vous voulez la garder : sans cela, elle est perdue.',
+  'backup.oneAtATime':
+    'N’utilisez une identité que sur un appareil à la fois : après la restauration, cessez de l’utiliser dans le navigateur d’où vient cette sauvegarde. Si vous y avez publié après le {date}, attendez que ces messages apparaissent ici avant de publier, pour que les deux appareils n’écrivent pas deux versions contradictoires de votre journal.',
+  'backup.decrypting': 'Déchiffrement…',
+  'backup.openBackup': 'Ouvrir la sauvegarde',
+  'backup.restoring': 'Restauration…',
+  'backup.restoreAction': 'Restaurer',
+  'backup.replaceAndRestore': 'Remplacer et restaurer',
+  'backup.restored': 'Identité restaurée depuis la sauvegarde.',
+
+  'devices.title': 'Appareils',
+  'devices.removedWarning':
+    'Ce navigateur a été retiré de vos appareils depuis votre appareil principal. Ce que vous publiez ici n’apparaît plus comme vôtre. Pour l’utiliser à nouveau, effacez les données de ce site et associez-le de nouveau.',
+  'devices.mainIntro':
+    'Utilisez Wisp en tant que vous-même sur vos autres téléphones et ordinateurs. Chaque appareil reçoit sa propre clé ; vos messages, j’aime et abonnements depuis chacun d’eux apparaissent comme vôtres.',
+  'devices.linkedIntro':
+    'Ce navigateur est l’un de vos appareils. C’est votre appareil principal qui ajoute et retire des appareils, et qui gère votre profil et vos sauvegardes.',
+  'devices.mainDevice': 'Appareil principal',
+  'devices.holdsMainKey': 'Détient votre clé principale',
+  'devices.addedOn': 'Ajouté le {date}',
+  'devices.thisDevice': 'Cet appareil',
+  'devices.add': 'Ajouter un appareil',
+  'devices.addTitle': 'Ajouter un appareil',
+  'devices.addIntro':
+    'Sur le nouveau téléphone ou ordinateur, ouvrez Wisp et choisissez <b>Associer à un compte existant</b> sur la page d’accueil. Il affiche un code : saisissez-le ici. Gardez les deux appareils sur cette page jusqu’à ce qu’ils se soient trouvés.',
+  'devices.codeLabel': 'Code du nouvel appareil',
+  'devices.badCode': 'Le code fait {length} lettres et chiffres, tel que le nouvel appareil l’affiche.',
+  'devices.looking': 'Recherche du nouvel appareil…',
+  'devices.linkDevice': 'Associer l’appareil',
+  'devices.couldNotAdd': 'Impossible d’ajouter l’appareil : {reason}',
+  'devices.nowYours': '{name} est maintenant l’un de vos appareils.',
+  'devices.removeTitle': 'Retirer {name} ?',
+  'devices.removeIntro':
+    'Ce qu’il a publié jusqu’ici reste. Ce qu’il publiera désormais n’apparaîtra plus comme vôtre. Faites-le pour un appareil que vous n’utilisez plus, ou qui a été perdu ou volé.',
+  'devices.removed': '{name} a été retiré.',
+  'devices.couldNotRemove': 'Impossible de retirer l’appareil : {reason}',
+  'devices.linkTitle': 'Associer à un compte existant',
+  'devices.linkIntro':
+    'Utilisez l’identité que vous avez déjà sur un autre appareil. Cet appareil reste votre appareil principal : il détient votre clé principale et associe celui-ci. Ce navigateur reçoit sa propre clé.',
+  'devices.nameLabel': 'Nom de cet appareil',
+  'devices.nameHelp': 'Affiché dans votre liste d’appareils',
+  'devices.showCode': 'Afficher le code',
+  'devices.showNewCode': 'Afficher un nouveau code',
+  'devices.codeIntro':
+    'Sur votre appareil principal, ouvrez <b>Profil → Appareils → Ajouter un appareil</b> et saisissez ce code. Il fonctionne une seule fois, pendant les 10 prochaines minutes.',
+  'devices.waitingForMain': 'En attente de votre appareil principal…',
+  'devices.linkingFailed': 'L’association a échoué : {reason}',
+  'devices.thisBrowserLinked': 'Ce navigateur est maintenant l’un de vos appareils.',
+  'devices.nameOn': '{browser} sur {system}',
+  'devices.newDevice': 'Nouvel appareil',
+
+  'actions.removedDevice':
+    'Ce navigateur a été retiré de vos appareils : ce que vous publiez ici n’apparaît plus comme vôtre.',
+  'actions.editOnMain': 'Modifiez votre profil sur votre appareil principal.',
+  'actions.couldNotPublish': 'Publication impossible : {reason}',
+
+  'boot.invalidProfile': 'Nom de profil invalide',
+  'boot.invalidProfileText': 'Utilisez 1 à 32 lettres, chiffres, « - » ou « _ », par exemple ?profile=alice.',
+  'boot.insecure': 'Une connexion sécurisée est requise',
+  'boot.insecureText':
+    'Ouvrez cette application en HTTPS, ou sur http://localhost pendant le développement.',
+  'boot.unsupported': 'Ce navigateur n’est pas pris en charge',
+  'boot.unsupportedText':
+    'Wisp a besoin d’Ed25519 et de X25519 dans l’API Web Crypto. Utilisez une version récente de Chrome, Edge, Firefox ou Safari.',
+  'boot.alreadyOpen': 'Déjà ouvert dans un autre onglet',
+  'boot.alreadyOpenText':
+    'Le profil « {profile} » est ouvert dans un autre onglet de ce navigateur. Utilisez cet onglet, ou ouvrez un autre profil en ajoutant ?profile=<nom> à l’adresse.',
+  'boot.failed': 'Un problème est survenu au démarrage',
+
+  'errors.backup.damaged': 'Ce fichier de sauvegarde est endommagé ou incomplet.',
+  'errors.backup.notMainDevice':
+    'Les sauvegardes se font sur votre appareil principal : cet appareil ne détient pas votre clé principale.',
+  'errors.backup.passwordTooShort': 'Utilisez un mot de passe d’au moins {min} caractères.',
+  'errors.backup.keysNotExportable':
+    'Ce navigateur refuse d’exporter vos clés, elles ne peuvent donc pas être sauvegardées.',
+  'errors.backup.tooLarge': 'Ce fichier est trop volumineux pour être une sauvegarde Wisp.',
+  'errors.backup.notABackup': 'Ce n’est pas un fichier de sauvegarde Wisp.',
+  'errors.backup.wrongPassword': 'Mot de passe incorrect, ou fichier endommagé.',
+  'errors.backup.newerVersion':
+    'Cette sauvegarde a été faite par une version plus récente de Wisp. Mettez cette page à jour (rechargez-la) et réessayez.',
+  'errors.backup.forked':
+    'Ce navigateur détient déjà une version différente du journal de cette identité. La restaurer le dédoublerait, rien n’a donc été modifié.',
+
+  'errors.pairing.cancelled': 'Annulé.',
+  'errors.pairing.closed': 'La connexion à l’autre appareil s’est fermée.',
+  'errors.pairing.stoppedAnswering': 'L’autre appareil ne répond plus.',
+  'errors.pairing.unexpected': 'L’autre appareil a envoyé quelque chose d’inattendu.',
+  'errors.pairing.wrongCode': 'L’autre appareil n’a pas ce code.',
+  'errors.pairing.mainDeviceOnly': 'Les appareils s’ajoutent depuis votre appareil principal.',
+  'errors.pairing.invalidKey': 'L’autre appareil a envoyé une clé invalide.',
+  'errors.pairing.otherIdentity': 'Cet appareil appartient à une autre identité.',
+  'errors.pairing.wasRemoved':
+    'Cet appareil a été retiré de votre identité. Associez-le de nouveau avec un nouveau code depuis sa page d’accueil.',
+  'errors.pairing.invalidIdentity': 'L’autre appareil a envoyé une identité invalide.',
+  'errors.pairing.incomplete': 'Tout n’est pas arrivé depuis l’autre appareil.',
+  'errors.pairing.invalidMessages': 'Une partie de ce que l’autre appareil a envoyé était invalide.',
+  'errors.pairing.notLinked': 'L’autre appareil n’a pas associé celui-ci.',
+  'errors.pairing.keyMismatch': 'L’autre appareil a envoyé une clé qui ne correspond pas à son profil.',
+  'errors.pairing.noAnswer':
+    'Aucun appareil n’a répondu. Vérifiez le code, et que les deux appareils sont en ligne.',
+  'errors.pairing.badCodeLength': 'Un code fait {length} lettres et chiffres.',
+  'errors.pairing.discoveryOff':
+    'Activez les connexions Internet ou Onglets (section Réseau) pour associer un appareil.',
+  'errors.pairing.failed': 'L’association a échoué : {reason}',
+
+  'errors.turn.empty': 'Vide.',
+  'errors.turn.noScheme': 'Doit commencer par « turns: » ou « turn: ».',
+  'errors.turn.isStun':
+    'C’est une adresse STUN. Un relais est un service différent, à une adresse « turns: » ou « turn: ».',
+  'errors.turn.wrongScheme':
+    '« {scheme}: » n’est pas une adresse de relais. Utilisez « turns: » (chiffré) ou « turn: ».',
+  'errors.turn.doubleSlash': 'Pas de « // » après « turns: ».',
+  'errors.turn.credentialsInUrl':
+    'Le nom d’utilisateur et le mot de passe vont dans leurs propres champs, pas dans l’adresse.',
+  'errors.turn.badTransport': 'Après « ? », seuls « transport=udp » ou « transport=tcp » sont permis.',
+  'errors.turn.pathInUrl': 'Une adresse de relais ne contient rien après l’hôte et le port.',
+  'errors.turn.unclosedBracket': 'Le « [ » de l’adresse IPv6 n’est jamais fermé.',
+  'errors.turn.portAfterIpv6': '« :port » attendu après l’adresse IPv6.',
+  'errors.turn.tooManyColons': 'Trop de « : » — une adresse IPv6 doit s’écrire entre [crochets].',
+  'errors.turn.noHost': 'Pas d’hôte.',
+  'errors.turn.badHost': 'L’hôte contient des caractères qui n’y ont pas leur place.',
+  'errors.turn.badPort': '« {port} » n’est pas un numéro de port.',
+  'errors.turn.entry': '{entry} — {reason}',
+  'errors.turn.needsCredentials': 'Un relais a besoin d’un nom d’utilisateur et d’un mot de passe.',
+
+  'errors.relay.noAddress': 'Renseignez d’abord une adresse de relais.',
+  'errors.relay.browserRefused': 'Le navigateur a refusé le relais : {reason}',
+  'errors.relay.timeout': 'Le relais n’a pas répondu à temps.',
+  'errors.relay.noCandidate': 'Le relais ne nous a donné aucune adresse, sans dire pourquoi.',
+  'errors.relay.worksAt': 'Le relais fonctionne. Il nous a donné {address}.',
+  'errors.relay.works': 'Le relais fonctionne.',
+  'errors.relay.testFailed': 'Le test n’a pas pu démarrer : {reason}',
+  'errors.relay.400': 'Le relais n’a pas compris la requête.',
+  'errors.relay.401': 'Le relais a rejeté le nom d’utilisateur et le mot de passe.',
+  'errors.relay.403': 'Le relais a refusé la requête.',
+  'errors.relay.437': 'Le relais a refusé d’ouvrir une nouvelle allocation. Réessayez dans un instant.',
+  'errors.relay.441': 'Le relais a rejeté le nom d’utilisateur et le mot de passe.',
+  'errors.relay.486': 'Le relais indique que le quota de cet utilisateur est épuisé.',
+  'errors.relay.508': 'Le relais indique qu’il n’a plus de capacité.',
+  'errors.relay.701':
+    'Le relais n’a pas pu être joint du tout : adresse ou port erronés, ou quelque chose bloque entre les deux.',
+  'errors.relay.unknownCode': 'Le relais a répondu avec l’erreur {code}.',
+
+  'errors.image.notAnImage': 'Seules des images peuvent être jointes.',
+  'errors.image.unreadable': 'Ce navigateur ne sait pas ouvrir ce format d’image.',
+  'errors.image.tooManyBytes': 'Ce fichier dépasse {max} Mo.',
+  'errors.image.tooManyPixels': 'Cette image dépasse {max} mégapixels.',
+  'errors.image.emptyImage': 'Cette image est vide.',
+  'errors.image.noPreview': 'Impossible de faire un aperçu de cette image.',
+  'errors.image.stillTooLarge': 'Cette image reste trop lourde même à une taille réduite.',
+  'errors.image.failed': 'Impossible de traiter cette image.',
+};

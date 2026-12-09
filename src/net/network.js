@@ -61,7 +61,7 @@ export class Network extends Emitter {
    * @param {boolean}  [options.joinGlobal]      join the global tracker room (tests turn it off)
    * @param {Array}    [options.iceServers]
    * @param {string}   [options.iceTransportPolicy]  'all' | 'relay' (see turn.js)
-   * @param {string}   [options.namespace]       separates networks (see DESIGN.md §13)
+   * @param {string}   [options.namespace]       separates networks (see DESIGN.md §14)
    * @param {string[]} [options.trackers]        WebTorrent tracker URLs
    * @param {object}   [options.trackerOptions]  passed to TrackerSignaling (tests)
    */

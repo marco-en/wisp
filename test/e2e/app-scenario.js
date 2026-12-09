@@ -8,6 +8,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createIdentity } from '../../src/core/identity.js';
+import { LANGUAGES } from '../../src/ui/i18n/languages.js';
+import { messages as ar } from '../../src/ui/i18n/messages/ar.js';
 
 const js = (value) => JSON.stringify(value);
 
@@ -59,7 +61,10 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
     }
   };
   const shot = async (page, name) => screenshotDir && page.screenshot(path.join(screenshotDir, `${name}.png`));
-  const appUrl = (profile) => `${base}/?profile=${profile}&trackers=${encodeURIComponent(trackerUrl)}`;
+  // lang=en: the steps below look for English wording, so the interface must
+  // not follow the language of whichever machine runs the tests.
+  const appUrl = (profile) =>
+    `${base}/?profile=${profile}&lang=en&trackers=${encodeURIComponent(trackerUrl)}`;
 
   let alice, alice2, alicePhone, bob, carol, aliceId;
   try {
@@ -596,6 +601,66 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       const dup = await chrome.openPage(appUrl('alice'));
       await dup.waitFor(`document.querySelector('.fatal h1')?.textContent === 'Already open in another tab'`);
       await dup.close();
+    });
+
+    // The language menu, on its own page so the rest of the scenario keeps
+    // reading English. Only a real browser can show that choosing Arabic also
+    // mirrors the interface: that needs the second Emotion cache, which
+    // rewrites the physical CSS properties Material UI emits.
+    await step('the language menu switches the interface, remembers it, and mirrors Arabic', async () => {
+      const page = await chrome.openPage(`${base}/?profile=langcheck&lang=en&trackers=${encodeURIComponent(trackerUrl)}`);
+      try {
+        const u = ui(page);
+        await page.waitFor(`document.querySelector('.welcome input[name=name]')`, { message: 'welcome form in English' });
+        assert.equal(await page.evaluate(`document.documentElement.lang`), 'en');
+        assert.equal(await page.evaluate(`document.documentElement.dir`), 'ltr');
+        assert.equal(await page.evaluate(`getComputedStyle(document.body).direction`), 'ltr');
+
+        await u.click('.language-open');
+        await page.waitFor(`document.querySelectorAll('.language-item').length === ${LANGUAGES.length}`, {
+          message: 'every language in the menu',
+        });
+        // Each is offered under its own name, which is what a reader who can't
+        // read the current language recognizes.
+        for (const { code, name } of LANGUAGES) {
+          assert.equal(await u.text(`.language-item[data-lang=${code}]`), name, `${code} under its own name`);
+        }
+
+        await u.click('.language-item[data-lang=ar]');
+        await page.waitFor(`document.documentElement.dir === 'rtl'`, { message: 'the document turns right to left' });
+        assert.equal(await page.evaluate(`document.documentElement.lang`), 'ar');
+        assert.equal(await page.evaluate(`getComputedStyle(document.body).direction`), 'rtl');
+        // The Arabic catalogue is fetched on demand, so the text only changes
+        // once that chunk has loaded.
+        await page.waitFor(
+          `document.querySelector('.welcome')?.textContent?.includes(${js(ar['profile.welcomeTitle'])})`,
+          { message: 'the welcome form in Arabic' },
+        );
+        // Mirroring is the RTL style cache's work; without it the switches,
+        // tabs and menus keep their left-hand offsets.
+        assert.ok(
+          await page.evaluate(`[...document.querySelectorAll('style[data-emotion]')].some((s) => s.dataset.emotion.startsWith('wisp-rtl'))`),
+          'no right-to-left style cache',
+        );
+
+        // The choice is remembered for the next visit, with no ?lang= to help.
+        assert.equal(await page.evaluate(`localStorage.getItem('wisp/lang')`), 'ar');
+        await page.evaluate(`location.href = ${js(`${base}/?profile=langcheck&trackers=${encodeURIComponent(trackerUrl)}`)}`);
+        await page.waitFor(`document.documentElement.dir === 'rtl' && document.querySelector('.welcome')`, {
+          message: 'still Arabic after a reload',
+        });
+
+        // And back, which has to undo the mirroring as well as the words.
+        await u.click('.language-open');
+        await page.waitFor(`document.querySelector('.language-item[data-lang=en]')`, { message: 'the menu in Arabic' });
+        await u.click('.language-item[data-lang=en]');
+        await page.waitFor(`document.documentElement.dir === 'ltr'`, { message: 'the document turns back' });
+        assert.equal(await page.evaluate(`getComputedStyle(document.body).direction`), 'ltr');
+        assert.equal(await page.evaluate(`localStorage.getItem('wisp/lang')`), 'en');
+        await page.waitFor(`document.querySelector('.welcome input[name=name]')`, { message: 'welcome form in English again' });
+      } finally {
+        await page.close();
+      }
     });
 
     await step('posts and profile survive a reload', async () => {

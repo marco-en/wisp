@@ -39,6 +39,7 @@ URL parameters:
 |-----------|--------|
 | `?profile=<name>` | Separate identity and database (1–32 letters, digits, `-`, `_`) |
 | `?trackers=<urls>` | Comma-separated `ws(s)://` tracker URLs instead of the kept list (nothing fetched, learned or shared) |
+| `?lang=<code>` | Show the interface in `en`, `fr`, `it`, `es`, `zh`, `ja` or `ar` for this page only (not remembered) |
 
 To develop without touching public trackers, run a local one with `npm run tracker`
 and open `http://localhost:8080/?trackers=ws://127.0.0.1:8000`.
@@ -62,6 +63,11 @@ button that passes a post on, takes it back, or quotes it. They shipped in two r
 that no client met a message it would reject
 (see [DESIGN.md §4.3](docs/DESIGN.md#43-replies-rewisps-and-quotes)); nesting, and the
 thread rooms that would carry a whole conversation, come later.
+The interface is translated into English, French, Italian, Spanish, Chinese, Japanese and
+Arabic (milestone 10). A first visit follows the browser's own language preference — there
+is no server, so `navigator.languages` is the `Accept-Language` list it would send — and
+the menu in the top bar changes it and remembers the choice. Arabic mirrors the whole
+interface, not just the text (see [DESIGN.md §10](docs/DESIGN.md#10-the-interfaces-language)).
 Next: encrypted direct messages and blocking (the rest of milestone 4).
 
 | Module | Purpose |
@@ -94,7 +100,8 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 
 | Path | Purpose |
 |------|---------|
-| [src/ui/Root.jsx](src/ui/Root.jsx), [src/ui/theme.js](src/ui/theme.js) | Material UI theme (light/dark as CSS variables, follows the system or the toggle) |
+| [src/ui/Root.jsx](src/ui/Root.jsx), [src/ui/theme.js](src/ui/theme.js), [src/ui/styles.js](src/ui/styles.js) | Material UI theme (light/dark as CSS variables, follows the system or the toggle) and the style cache per writing direction (right-to-left mirroring) |
+| [src/ui/i18n/](src/ui/i18n/) | The interface's language: which one to show and remembering it, the message catalogues (one lazy chunk per language), plurals and placeholders, dates and sizes, error codes from `core`/`net` |
 | [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
 | [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
@@ -104,6 +111,14 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an
 entry in `NAV_ITEMS`. Components read data through the hooks in `src/ui/state/`, never
 from the services' internals, and write through `usePublish()`. Restyle from `theme.js`.
+
+No text belongs in a component: every string is a key in
+[src/ui/i18n/messages/en.js](src/ui/i18n/messages/en.js), read with `t('key')` (or `rich()`
+when part of it is bold), and dates, counts and sizes go through `fmt` from `useI18n()`.
+To add a language, add it to `src/ui/i18n/languages.js` and copy `en.js`;
+`test/i18n.test.js` then checks that it answers every key, with every plural form that
+language needs. Physical `sx` props (`ml`, `pl`) are fine: the right-to-left style cache
+flips them.
 
 The browser tests find elements by plain class names that components set for them
 (`.composer`, `.post`, `.like`, `.status-list`…); keep those when changing markup.

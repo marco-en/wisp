@@ -34,10 +34,11 @@ async function main() {
   const browsers = [await launchChrome(), await launchChrome()];
   try {
     // A fresh profile name per run keeps tracker swarms from older runs irrelevant.
+    // lang=en because the checks below read English wording.
     const run = randomId(6);
     const [alice, bob] = await Promise.all([
-      browsers[0].openPage(`${base}/?profile=live-a-${run}`),
-      browsers[1].openPage(`${base}/?profile=live-b-${run}`),
+      browsers[0].openPage(`${base}/?profile=live-a-${run}&lang=en`),
+      browsers[1].openPage(`${base}/?profile=live-b-${run}&lang=en`),
     ]);
     await onboard(alice, 'Live Alice');
     await onboard(bob, 'Live Bob');

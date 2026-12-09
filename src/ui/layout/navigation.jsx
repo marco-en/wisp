@@ -1,5 +1,8 @@
 // The sections in the navigation (side list on wide screens, bottom bar on phones).
 // Add an entry here and a matching <Route> in App.jsx to add a section.
+//
+// `label` is a message key, not a label: the navigation is rendered in whatever
+// language is current (see AppShell).
 
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
@@ -8,11 +11,11 @@ import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
 
 export const NAV_ITEMS = [
-  { id: 'home', label: 'Home', icon: <HomeOutlinedIcon /> },
-  { id: 'everyone', label: 'Everyone', icon: <PublicOutlinedIcon /> },
-  { id: 'people', label: 'People', icon: <PeopleOutlineIcon /> },
-  { id: 'network', label: 'Network', icon: <HubOutlinedIcon /> },
-  { id: 'me', label: 'Profile', icon: <PersonOutlineIcon /> },
+  { id: 'home', label: 'nav.home', icon: <HomeOutlinedIcon /> },
+  { id: 'everyone', label: 'nav.everyone', icon: <PublicOutlinedIcon /> },
+  { id: 'people', label: 'nav.people', icon: <PeopleOutlineIcon /> },
+  { id: 'network', label: 'nav.network', icon: <HubOutlinedIcon /> },
+  { id: 'me', label: 'nav.profile', icon: <PersonOutlineIcon /> },
 ];
 
 /** The nav item a path belongs to (your own /u/<id> counts as Profile), or null. */

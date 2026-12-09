@@ -1,13 +1,18 @@
 // The Material UI theme. Light and dark schemes are exposed as CSS variables;
 // the mode follows the system unless the person picks one (ColorModeToggle).
 // Restyle the whole app from here rather than with per-component colours.
+//
+// There is a theme per writing direction: Material UI reads `direction` for the
+// few components that position themselves in script order (menus, tabs,
+// drawers). Mirroring the rest of the styles is the style cache's job
+// (styles.js).
 
 import { createTheme } from '@mui/material/styles';
 
 export const fontFamily = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 export const monoFamily = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
 
-export const theme = createTheme({
+const options = {
   cssVariables: { colorSchemeSelector: 'class' },
   colorSchemes: {
     light: {
@@ -56,4 +61,12 @@ export const theme = createTheme({
       styleOverrides: { root: { fontWeight: 600 } },
     },
   },
-});
+};
+
+const themes = { ltr: createTheme(options), rtl: createTheme({ ...options, direction: 'rtl' }) };
+
+/** The theme for a writing direction ('ltr' or 'rtl'). */
+export const themeFor = (direction) => themes[direction] ?? themes.ltr;
+
+/** The left-to-right theme, for code that has no direction to hand. */
+export const theme = themes.ltr;

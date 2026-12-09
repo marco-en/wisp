@@ -88,7 +88,7 @@ async function placeholder(source) {
     const blob = await encode(source, width, height, quality);
     if (blob.size <= maxBytes) return blob;
   }
-  throw new ImageError('Could not make a preview of this image.');
+  throw new ImageError('Could not make a preview of this image.', 'image.noPreview');
 }
 
 const result = async ({ blob, width, height }) => ({ bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type, width, height });
@@ -103,14 +103,17 @@ export async function encodeImage(file) {
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
   } catch {
-    throw new ImageError("This browser can't open this image format.");
+    throw new ImageError("This browser can't open this image format.", 'image.unreadable');
   }
   try {
-    if (bitmap.width * bitmap.height > IMAGE_RULES.maxPixels) throw new ImageError('This image is over 50 megapixels.');
+    if (bitmap.width * bitmap.height > IMAGE_RULES.maxPixels) {
+      const megapixels = IMAGE_RULES.maxPixels / 1_000_000;
+      throw new ImageError(`This image is over ${megapixels} megapixels.`, 'image.tooManyPixels', { max: megapixels });
+    }
     const plan = planImage(bitmap.width, bitmap.height);
     const lossless = file.type === 'image/png' ? await tryLossless(bitmap, plan.display, IMAGE_RULES.display) : null;
     const display = lossless ?? (await fitBudget(bitmap, plan.display, IMAGE_RULES.display));
-    if (!display) throw new ImageError('This image stays too large even at a smaller size.');
+    if (!display) throw new ImageError('This image stays too large even at a smaller size.', 'image.stillTooLarge');
     let zoom = plan.zoom ? await fitBudget(bitmap, plan.zoom, IMAGE_RULES.zoom) : null;
     if (zoom && zoom.width <= display.width) zoom = null; // shrunk to no gain: the display version will do
     const thumb = new Uint8Array(await (await placeholder(bitmap)).arrayBuffer());

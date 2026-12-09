@@ -31,6 +31,18 @@ import { DEFAULT_ICE_SERVERS } from './peer.js';
 export const NO_TURN = Object.freeze({ urls: '', username: '', credential: '', relayOnly: false });
 
 /**
+ * Everything here that is meant to be read by a person carries both its
+ * English wording and a `code` naming which complaint it is, so the interface
+ * can show it in the reader's language (src/ui/i18n/errors.js). This module
+ * stays a plain ES module that knows nothing about languages: it keeps writing
+ * the English, and the code is what makes it translatable.
+ */
+const fault = (message, code, params = {}) => ({ error: message, message, code, params });
+
+/** A testRelay answer that says no, built from the faults that explain it. */
+const refusal = (faults) => ({ ok: false, message: faults.map((f) => f.message).join(' '), faults });
+
+/**
  * One TURN address, normalized, as `{ url }`, or `{ error }` saying what is
  * wrong with it in words meant for the person who typed it.
  *
@@ -39,52 +51,56 @@ export const NO_TURN = Object.freeze({ urls: '', username: '', credential: '', r
  */
 export function parseTurnUrl(input) {
   const text = String(input ?? '').trim();
-  if (!text) return { error: 'Empty.' };
+  if (!text) return fault('Empty.', 'turn.empty');
 
   const colon = text.indexOf(':');
-  if (colon < 1) return { error: 'Has to start with “turns:” or “turn:”.' };
+  if (colon < 1) return fault('Has to start with “turns:” or “turn:”.', 'turn.noScheme');
   const scheme = text.slice(0, colon).toLowerCase();
   let rest = text.slice(colon + 1);
 
   if (scheme === 'stun' || scheme === 'stuns') {
-    return { error: 'That is a STUN address. A relay is a different service, at a “turns:” or “turn:” address.' };
+    return fault('That is a STUN address. A relay is a different service, at a “turns:” or “turn:” address.', 'turn.isStun');
   }
   if (scheme !== 'turn' && scheme !== 'turns') {
-    return { error: `“${scheme}:” is not a relay address. Use “turns:” (encrypted) or “turn:”.` };
+    return fault(`“${scheme}:” is not a relay address. Use “turns:” (encrypted) or “turn:”.`, 'turn.wrongScheme', { scheme });
   }
-  if (rest.startsWith('//')) return { error: 'No “//” after “turns:”.' };
-  if (rest.includes('@')) return { error: 'The user name and password go in their own fields, not in the address.' };
+  if (rest.startsWith('//')) return fault('No “//” after “turns:”.', 'turn.doubleSlash');
+  if (rest.includes('@')) {
+    return fault('The user name and password go in their own fields, not in the address.', 'turn.credentialsInUrl');
+  }
 
   let transport = null;
   const query = rest.indexOf('?');
   if (query >= 0) {
     const match = /^transport=(udp|tcp)$/i.exec(rest.slice(query + 1));
-    if (!match) return { error: 'After “?” only “transport=udp” or “transport=tcp” is allowed.' };
+    if (!match) return fault('After “?” only “transport=udp” or “transport=tcp” is allowed.', 'turn.badTransport');
     transport = match[1].toLowerCase();
     rest = rest.slice(0, query);
   }
-  if (rest.includes('/')) return { error: 'A relay address has nothing after the host and port.' };
+  if (rest.includes('/')) return fault('A relay address has nothing after the host and port.', 'turn.pathInUrl');
 
   let host;
   let port = '';
   if (rest.startsWith('[')) {
     // IPv6 literal, which has to stay bracketed to keep its colons apart from the port's.
     const close = rest.indexOf(']');
-    if (close < 0) return { error: 'The “[” of the IPv6 address is never closed.' };
+    if (close < 0) return fault('The “[” of the IPv6 address is never closed.', 'turn.unclosedBracket');
     host = rest.slice(0, close + 1);
     const tail = rest.slice(close + 1);
-    if (tail && !tail.startsWith(':')) return { error: 'Expected “:port” after the IPv6 address.' };
+    if (tail && !tail.startsWith(':')) return fault('Expected “:port” after the IPv6 address.', 'turn.portAfterIpv6');
     port = tail.slice(1);
   } else {
     const parts = rest.split(':');
-    if (parts.length > 2) return { error: 'Too many “:” — an IPv6 address has to be written in [brackets].' };
+    if (parts.length > 2) return fault('Too many “:” — an IPv6 address has to be written in [brackets].', 'turn.tooManyColons');
     [host, port = ''] = parts;
   }
 
-  if (!host) return { error: 'No host.' };
-  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)$/i.test(host)) return { error: 'The host has characters that cannot be in one.' };
+  if (!host) return fault('No host.', 'turn.noHost');
+  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)$/i.test(host)) {
+    return fault('The host has characters that cannot be in one.', 'turn.badHost');
+  }
   if (port !== '' && !(/^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) {
-    return { error: `“${port}” is not a port number.` };
+    return fault(`“${port}” is not a port number.`, 'turn.badPort', { port });
   }
 
   const tail = `${port ? `:${Number(port)}` : ''}${transport ? `?transport=${transport}` : ''}`;
@@ -93,37 +109,50 @@ export function parseTurnUrl(input) {
 
 /**
  * Every address in a block of text (separated by commas, spaces or newlines),
- * as `{ urls, errors }`: the ones that parsed, deduplicated and in order, and a
- * line per one that didn't.
+ * as `{ urls, errors, faults }`: the ones that parsed, deduplicated and in
+ * order, then a line per one that didn't and the same as a translatable fault.
+ *
+ * An entry's fault nests the reason inside it, because the line is two pieces —
+ * which address, and what is wrong with it — and only the second is a sentence
+ * the interface has a translation for.
  */
 export function parseTurnUrls(text) {
   const urls = [];
   const errors = [];
+  const faults = [];
   for (const entry of String(text ?? '')
     .split(/[\s,]+/)
     .filter(Boolean)) {
-    const { url, error } = parseTurnUrl(entry);
-    if (error) errors.push(`${entry} — ${error}`);
-    else if (!urls.includes(url)) urls.push(url);
+    const { url, error, code, params } = parseTurnUrl(entry);
+    if (error) {
+      errors.push(`${entry} — ${error}`);
+      faults.push({ ...fault(`${entry} — ${error}`, 'turn.entry', { entry }), reason: { message: error, code, params } });
+    } else if (!urls.includes(url)) urls.push(url);
   }
-  return { urls, errors };
+  return { urls, errors, faults };
 }
 
 /**
- * Everything wrong with a relay configuration, as lines meant for the person
- * who typed it. Empty means it can be used.
+ * Everything wrong with a relay configuration, as `{ error, code, params }`
+ * each: the English line, and which complaint it is. Empty means it can be
+ * used.
  */
-export function turnIssues(turn) {
-  const { urls, errors } = parseTurnUrls(turn?.urls);
-  const issues = [...errors];
+export function turnFaults(turn) {
+  const { urls, faults } = parseTurnUrls(turn?.urls);
+  const issues = [...faults];
   // Not a nicety: the WebRTC spec has the RTCPeerConnection constructor throw
   // InvalidAccessError when a turn:/turns: entry is missing either credential,
   // and browsers do. An address saved without them would therefore break every
   // connection the app makes, not merely the relay, so it is not a usable one.
   if (urls.length && !(turn?.username && turn?.credential)) {
-    issues.push('A relay needs a user name and a password.');
+    issues.push(fault('A relay needs a user name and a password.', 'turn.needsCredentials'));
   }
   return issues;
+}
+
+/** turnFaults as plain English lines. */
+export function turnIssues(turn) {
+  return turnFaults(turn).map((issue) => issue.error);
 }
 
 /**
@@ -166,18 +195,31 @@ const ALLOCATION_ERRORS = {
   701: 'The relay could not be reached at all: wrong address or port, or something in between is blocking it.',
 };
 
+/**
+ * What the relay said, as a fault: `{ message, code, params, detail }`.
+ *
+ * `detail` is the part that is data rather than language — the relay's own
+ * error text and its address — and it is appended as it came, in any language.
+ * The sentence in front of it is what gets translated.
+ */
 function describeError(event) {
-  const where = event.url ? ` (${event.url})` : '';
+  const where = event.url ? `(${event.url})` : '';
   const known = ALLOCATION_ERRORS[event.errorCode];
-  if (known) return `${known}${where}`;
-  const text = event.errorText ? ` ${event.errorText}` : '';
-  return `The relay answered with error ${event.errorCode}.${text}${where}`;
+  if (known) return { message: `${known}${where && ` ${where}`}`, code: `relay.${event.errorCode}`, params: {}, detail: where };
+  const detail = [event.errorText, where].filter(Boolean).join(' ');
+  return {
+    message: `The relay answered with error ${event.errorCode}.${detail && ` ${detail}`}`,
+    code: 'relay.unknownCode',
+    params: { code: event.errorCode },
+    detail,
+  };
 }
 
 /**
  * Ask the relay for an address, to find out whether it works before trusting
  * it — and to say something useful when it doesn't. Resolves
- * `{ ok, message }`; it never rejects.
+ * `{ ok, message, faults }`: the English sentence, and the same as faults the
+ * interface can translate. It never rejects.
  *
  * The test always gathers relay-only, whatever `relayOnly` says, so the answer
  * is unambiguous: with no other kind of candidate allowed, one candidate means
@@ -194,22 +236,27 @@ function describeError(event) {
 export function testRelay(turn, { timeout = 10_000, connect } = {}) {
   // Most specific complaint first: what is wrong with the address beats "there
   // is no address", which in turn beats the missing credentials.
-  const { urls, errors } = parseTurnUrls(turn?.urls);
-  if (errors.length) return Promise.resolve({ ok: false, message: errors.join(' ') });
-  if (!urls.length) return Promise.resolve({ ok: false, message: 'Fill in a relay address first.' });
-  const issues = turnIssues(turn);
-  if (issues.length) return Promise.resolve({ ok: false, message: issues.join(' ') });
+  const { urls, faults } = parseTurnUrls(turn?.urls);
+  if (faults.length) return Promise.resolve(refusal(faults));
+  if (!urls.length) {
+    return Promise.resolve({ ok: false, message: 'Fill in a relay address first.', faults: [fault('Fill in a relay address first.', 'relay.noAddress')] });
+  }
+  const issues = turnFaults(turn);
+  if (issues.length) return Promise.resolve(refusal(issues));
 
   const { iceServers, iceTransportPolicy } = turnConfig({ ...turn, relayOnly: true });
   let pc;
   try {
     pc = (connect ?? ((config) => new RTCPeerConnection(config)))({ iceServers, iceTransportPolicy });
   } catch (err) {
-    return Promise.resolve({ ok: false, message: `The browser refused the relay: ${err?.message ?? err}` });
+    const reason = String(err?.message ?? err);
+    return Promise.resolve(
+      refusal([fault(`The browser refused the relay: ${reason}`, 'relay.browserRefused', { reason })]),
+    );
   }
 
   return new Promise((resolve) => {
-    const failures = [];
+    const failures = []; // faults from the relay, newest last, no duplicates
     let settled = false;
     const finish = (result) => {
       if (settled) return;
@@ -221,28 +268,38 @@ export function testRelay(turn, { timeout = 10_000, connect } = {}) {
       resolve(result);
     };
     const timer = setTimeout(
-      () => finish({ ok: false, message: failures.join(' ') || 'The relay did not answer in time.' }),
+      () => finish(refusal(failures.length ? failures : [fault('The relay did not answer in time.', 'relay.timeout')])),
       timeout,
     );
 
     pc.onicecandidateerror = (event) => {
-      const message = describeError(event);
-      if (!failures.includes(message)) failures.push(message);
+      const reported = describeError(event);
+      if (!failures.some((f) => f.message === reported.message)) failures.push(reported);
     };
     pc.onicecandidate = (event) => {
       const candidate = event.candidate;
       if (candidate) {
         if (candidate.type === 'relay') {
-          const at = candidate.address ? ` It gave us ${candidate.address}.` : '';
-          finish({ ok: true, message: `The relay works.${at}` });
+          const address = candidate.address;
+          const at = address ? ` It gave us ${address}.` : '';
+          finish({
+            ok: true,
+            message: `The relay works.${at}`,
+            faults: [
+              address
+                ? fault(`The relay works.${at}`, 'relay.worksAt', { address })
+                : fault('The relay works.', 'relay.works'),
+            ],
+          });
         }
         return;
       }
       // A null candidate ends gathering: no address came, so say why not.
-      finish({
-        ok: false,
-        message: failures.join(' ') || 'The relay gave us no address, without saying why.',
-      });
+      finish(
+        refusal(
+          failures.length ? failures : [fault('The relay gave us no address, without saying why.', 'relay.noCandidate')],
+        ),
+      );
     };
 
     // Without a channel there is no data section in the offer, and nothing for
@@ -253,6 +310,9 @@ export function testRelay(turn, { timeout = 10_000, connect } = {}) {
     Promise.resolve()
       .then(() => pc.createOffer())
       .then((offer) => pc.setLocalDescription(offer))
-      .catch((err) => finish({ ok: false, message: `The test could not be started: ${err?.message ?? err}` }));
+      .catch((err) => {
+        const reason = String(err?.message ?? err);
+        finish(refusal([fault(`The test could not be started: ${reason}`, 'relay.testFailed', { reason })]));
+      });
   });
 }

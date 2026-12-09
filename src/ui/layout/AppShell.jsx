@@ -18,10 +18,11 @@ import Typography from '@mui/material/Typography';
 import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { useNetworkState } from '../state/network.js';
-import { plural } from '../lib/format.js';
+import { useT } from '../i18n/index.jsx';
 import { StatusDot } from '../components/common.jsx';
 import { UserAvatar } from '../components/UserAvatar.jsx';
 import { ColorModeToggle } from './ColorModeToggle.jsx';
+import { LanguageMenu } from './LanguageMenu.jsx';
 import { NAV_ITEMS, activeSection } from './navigation.jsx';
 
 const NAV_WIDTH = 176;
@@ -60,6 +61,7 @@ export function AppShell() {
 }
 
 function TopBar() {
+  const t = useT();
   const me = useMe();
   const views = useViews();
   const { identifiedPeers, internetEnabled, localEnabled } = useNetworkState();
@@ -89,16 +91,17 @@ function TopBar() {
           clickable
           variant="outlined"
           className="net-pill"
-          title="Network"
+          title={t('shell.network')}
           icon={<StatusDot state={dot} />}
-          label={plural(identifiedPeers, 'peer')}
+          label={t('shell.peers', { count: identifiedPeers })}
           sx={{ color: 'text.secondary', '& .MuiChip-icon': { ml: 1.25 } }}
         />
+        <LanguageMenu />
         <ColorModeToggle />
         <Stack
           component={RouterLink}
           to="/me"
-          title="Your profile"
+          title={t('shell.yourProfile')}
           direction="row"
           spacing={1}
           className="me-link"
@@ -110,7 +113,7 @@ function TopBar() {
             className="me-name"
             sx={{ display: { xs: 'none', sm: 'block' }, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
           >
-            {name ?? 'You'}
+            {name ?? t('shell.you')}
           </Box>
         </Stack>
       </Toolbar>
@@ -119,10 +122,11 @@ function TopBar() {
 }
 
 function SideNav({ active }) {
+  const t = useT();
   return (
     <Box
       component="nav"
-      aria-label="Sections"
+      aria-label={t('nav.sections')}
       className="tabs"
       sx={{ display: { xs: 'none', md: 'block' }, position: 'sticky', top: 76, alignSelf: 'start' }}
     >
@@ -138,7 +142,7 @@ function SideNav({ active }) {
             sx={{ borderRadius: 999, mb: 0.25, '&.Mui-selected': { color: 'primary.main' } }}
           >
             <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>{item.icon}</ListItemIcon>
-            <ListItemText primary={item.label} slotProps={{ primary: { fontWeight: 550 } }} />
+            <ListItemText primary={t(item.label)} slotProps={{ primary: { fontWeight: 550 } }} />
           </ListItemButton>
         ))}
       </List>
@@ -147,10 +151,11 @@ function SideNav({ active }) {
 }
 
 function BottomNav({ active }) {
+  const t = useT();
   return (
     <Paper
       component="nav"
-      aria-label="Sections"
+      aria-label={t('nav.sections')}
       elevation={0}
       sx={{
         display: { xs: 'block', md: 'none' },
@@ -168,7 +173,7 @@ function BottomNav({ active }) {
           <BottomNavigationAction
             key={item.id}
             value={item.id}
-            label={item.label}
+            label={t(item.label)}
             icon={item.icon}
             component={RouterLink}
             to={`/${item.id}`}

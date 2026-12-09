@@ -27,9 +27,22 @@ test('very tall images cap the short side instead, within the protocol limit', (
   assert.deepEqual(fitSize(3000, 1000, IMAGE_RULES.display), { width: 1280, height: 427 });
 });
 
+// The reason is an ImageError: English for anyone reading the console, plus a
+// code and its values, which is what the interface translates (i18n/errors.js).
 test('sources that are too large are refused with a reason', () => {
   assert.equal(sourceProblem({ size: 5_000_000, width: 4000, height: 3000 }), null);
-  assert.match(sourceProblem({ size: 41 * 1024 * 1024, width: 4000, height: 3000 }), /40 MB/);
-  assert.match(sourceProblem({ size: 1000, width: 10000, height: 6000 }), /50 megapixels/);
-  assert.match(sourceProblem({ size: 1000, width: 0, height: 10 }), /empty/);
+
+  const big = sourceProblem({ size: 41 * 1024 * 1024, width: 4000, height: 3000 });
+  assert.match(big.message, /40 MB/);
+  assert.equal(big.code, 'image.tooManyBytes');
+  assert.deepEqual(big.params, { max: 40 });
+
+  const dense = sourceProblem({ size: 1000, width: 10000, height: 6000 });
+  assert.match(dense.message, /50 megapixels/);
+  assert.equal(dense.code, 'image.tooManyPixels');
+  assert.deepEqual(dense.params, { max: 50 });
+
+  const empty = sourceProblem({ size: 1000, width: 0, height: 10 });
+  assert.match(empty.message, /empty/);
+  assert.equal(empty.code, 'image.emptyImage');
 });

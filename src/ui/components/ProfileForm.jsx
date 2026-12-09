@@ -14,10 +14,12 @@ import { useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useToast } from '../state/toast.jsx';
+import { useT } from '../i18n/index.jsx';
 import { RestoreDialog } from './Backup.jsx';
 import { LinkDeviceDialog } from './Devices.jsx';
 
 export function ProfileForm({ welcome = false }) {
+  const t = useT();
   const { identity } = useServices();
   const views = useViews();
   const publish = usePublish();
@@ -40,7 +42,7 @@ export function ProfileForm({ welcome = false }) {
     setBusy(true);
     const ok = await publish('profile', body);
     setBusy(false);
-    if (ok && !welcome) toast('Profile saved.', 'success');
+    if (ok && !welcome) toast(t('profile.saved'), 'success');
   };
 
   return (
@@ -49,35 +51,32 @@ export function ProfileForm({ welcome = false }) {
         {welcome ? (
           <>
             <Typography variant="h1" gutterBottom>
-              Welcome to Wisp
+              {t('profile.welcomeTitle')}
             </Typography>
-            <Typography sx={{ mb: 2 }}>
-              There is no account and no server. Your identity is a key pair created in this browser, and posts travel directly
-              between browsers. Pick a name so people recognize you.
-            </Typography>
+            <Typography sx={{ mb: 2 }}>{t('profile.welcomeText')}</Typography>
           </>
         ) : (
           <Typography variant="h2" component="h2" sx={{ mb: 2 }}>
-            Your profile
+            {t('profile.yourProfile')}
           </Typography>
         )}
         <Stack spacing={2}>
           <TextField
             name="name"
-            label="Name"
+            label={t('profile.name')}
             required
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="Your name"
+            placeholder={t('profile.namePlaceholder')}
             autoComplete="nickname"
             slotProps={{ htmlInput: { maxLength: LIMITS.nameLength } }}
           />
           <TextField
             name="bio"
-            label="Bio"
+            label={t('profile.bio')}
             value={bio}
             onChange={(event) => setBio(event.target.value)}
-            placeholder="A few words about you (optional)"
+            placeholder={t('profile.bioPlaceholder')}
             multiline
             minRows={3}
             slotProps={{ htmlInput: { maxLength: LIMITS.bioLength } }}
@@ -86,15 +85,15 @@ export function ProfileForm({ welcome = false }) {
             {welcome && (
               <>
                 <Button className="link-open" onClick={() => setLinking(true)}>
-                  Link to an existing account
+                  {t('profile.linkExisting')}
                 </Button>
                 <Button className="restore-open" onClick={() => setRestoring(true)}>
-                  Restore from a backup
+                  {t('profile.restoreBackup')}
                 </Button>
               </>
             )}
             <Button type="submit" variant="contained" disabled={busy}>
-              {welcome ? 'Create profile' : 'Save'}
+              {t(welcome ? 'profile.createProfile' : 'common.save')}
             </Button>
           </Stack>
         </Stack>
@@ -107,18 +106,19 @@ export function ProfileForm({ welcome = false }) {
 
 /** Your profile as shown on a linked device, where it can't be edited. */
 function LinkedProfile({ name, bio }) {
+  const t = useT();
   return (
     <Card className="card profile-form linked">
       <CardContent>
         <Typography variant="h2" component="h2" sx={{ mb: 1 }}>
-          Your profile
+          {t('profile.yourProfile')}
         </Typography>
         <Typography className="profile-name" sx={{ fontWeight: 600 }}>
-          {name ?? 'No profile yet'}
+          {name ?? t('profile.noProfileYet')}
         </Typography>
         {bio && <Typography sx={{ whiteSpace: 'pre-wrap' }}>{bio}</Typography>}
         <Typography color="text.secondary" variant="body2" sx={{ mt: 1 }}>
-          Edit your profile on your main device.
+          {t('profile.editOnMain')}
         </Typography>
       </CardContent>
     </Card>

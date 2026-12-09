@@ -721,7 +721,36 @@ follow 100 and the set is already ~2 300 logs.
 - **Web Locks**: a profile can be open in one tab only, so two tabs never write the same log (which would fork it).
 - `?profile=<name>` keeps separate databases and identities for local testing.
 
-## 10. Threat model
+## 10. The interface's language
+
+The interface is translated into **English, French, Italian, Spanish, Chinese, Japanese and Arabic** (`src/ui/i18n/`). Everything here is client-side; nothing about the choice is sent anywhere.
+
+**Choosing one** (`i18n/resolve.js`), in order:
+
+1. `?lang=<code>` in the address — an override for tests and for links, never saved.
+2. the choice saved before, from the language menu in the top bar.
+3. the browser's own languages, best match first.
+4. English.
+
+There is no server to read an `Accept-Language` header with (§1): `navigator.languages` **is** that preference list, as the browser holds it, and is what step 3 reads. Only base subtags are matched, so `fr-CA`, `es-419` and `zh-TW` each get the one translation we have (`i18n/languages.js`).
+
+The choice lives in **localStorage** under `wisp/lang`, not with the other settings in IndexedDB (§9), for two reasons: it is needed synchronously, before anything is opened, so the first paint is already in the right language; and a startup that fails before the database opens still has to say why in a language the person reads. It is per browser, not per `?profile=` slot — the interface's language belongs to the person reading, not to an identity.
+
+`main.jsx` resolves the language and awaits its catalogue **in parallel with `bootstrap()`**, so there is no flash of English before the first render.
+
+**The catalogues** (`i18n/messages/<code>.js`) are flat maps of dotted keys to text. A message is a string, or an object keyed by plural category when the wording depends on a count; the category comes from `Intl.PluralRules` for the language, so Arabic gets its six forms and Chinese and Japanese get one without the catalogue saying which language needs what. Placeholders are `{name}` (`{{` and `}}` are literal braces); a number is written in the language's own digits and grouping; `<b>…</b>` marks the part a sentence should emphasise, which `rich()` turns into `<strong>` so no catalogue holds JSX. Dates, relative times and sizes follow the **chosen interface language**, not the browser's locale (`i18n/formats.js`): reading in one language and seeing dates in another is the bug that avoids.
+
+English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped each), loaded when that language is chosen. A key a translation is missing falls back to English rather than going blank.
+
+**Right to left.** Arabic needs more than `dir="rtl"`: Material UI still emits physical properties (`marginLeft`, `left`, `translateX`). So the direction switches three things at once (`Root.jsx`) — `<html dir>`, `theme.direction`, and a second Emotion cache whose stylis plugins are `[prefixer, rtlPlugin]` (`src/ui/styles.js`). That last one is what actually mirrors the switches, tabs and menus. A `sx` prop can therefore keep using physical names (`ml`, `pl`): the plugin flips them.
+
+**The boundary with `src/core` and `src/net`.** Those layers have no dependencies and know nothing about the interface (§14), and their Node tests assert their English wording. So an error carries a **`code` and `params` alongside its English `message`**: `ImageError`, `BackupError`, `PairingError`, `BootError`, and the fault objects in `turn.js`. The UI translates by code (`errors.<code>` in the catalogue) and falls back to the untranslated `message` when it has no entry — a reader never sees a bare key. Text that came from somewhere else, such as a TURN server's own explanation of a failure, travels as a separate `detail` and is appended verbatim, never translated.
+
+`index.html` stays English: its "Starting…" placeholder, the `file://` hint and the `<noscript>` line have to work with no JavaScript at all, and the build's CSP allows no inline script to pick a language for them.
+
+**Adding a language** is an entry in `languages.js` and a file in `messages/`. `test/i18n.test.js` then requires it to have exactly English's key set, every plural form `Intl.PluralRules` asks of it, and no placeholder the code does not pass.
+
+## 11. Threat model
 
 | Threat | Mitigation |
 |--------|------------|
@@ -751,7 +780,7 @@ follow 100 and the set is already ~2 300 logs.
 - IPs are visible to peers by default (inherent to WebRTC). Relay-only mode hides them (§5), but needs a relay of one's own, and the trackers still see the IP and which rooms it joins.
 - WebRTC gathers candidates on every local interface, so a peer can learn the real IP of someone behind a VPN. Relay-only mode is the fix.
 
-## 11. Kademlia: decision
+## 12. Kademlia: decision
 
 **Not in v1.** Kademlia assumes cheap datagrams to arbitrary nodes. In browsers every
 connection costs signaling plus ICE (seconds), only a few dozen connections are
@@ -768,7 +797,7 @@ interface), used only for:
 
 Data replication stays on gossip.
 
-## 12. Roadmap
+## 13. Roadmap
 
 | Stage | Discovery | Replication |
 |-------|-----------|-------------|
@@ -786,9 +815,10 @@ Milestones:
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
 8. Multi-device: device logs, pairing by code, removal (done, §3.2).
 9. Threads: replies, rewisps and quote rewisps (§4.3). Release 1 (accept, store, replicate, show) done; release 2 (the buttons that write them) done. Nesting, thread rooms and the `threads` frame come with social-distance replication.
-10. Later: notifications ("replies to you"), groups, PWA/offline.
+10. Interface languages: English, French, Italian, Spanish, Chinese, Japanese and Arabic, with right-to-left mirroring and a switcher that remembers the choice (done, §10).
+11. Later: notifications ("replies to you"), groups, PWA/offline.
 
-## 13. Open decisions
+## 14. Open decisions
 
 - **Stack**: decided for the UI: React + Material UI, built with Vite (`src/ui`). The core and networking (`src/core`, `src/net`) stay plain ES modules with no dependencies, loaded directly by Node and browser tests. Still open: TypeScript, and libraries for the lower layers (Trystero, Dexie, `@noble/curves`).
 - **Network scope**: one global network vs named communities (`?net=<name>`, which would prefix every topic).

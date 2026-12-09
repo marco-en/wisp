@@ -14,13 +14,15 @@ import Typography from '@mui/material/Typography';
 import { replyOf } from '../../core/refs.js';
 import { useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
+import { useT } from '../i18n/index.jsx';
 import { PostCard, PostList } from '../components/posts.jsx';
-import { MissingPost, repliesLabel } from '../components/thread.jsx';
+import { MissingPost } from '../components/thread.jsx';
 import { Composer } from '../components/Composer.jsx';
 
 const REPLY_PAGE_SIZE = 20;
 
 export function ThreadPage({ author, id }) {
+  const t = useT();
   const { rooms } = useServices();
   const views = useViews();
   const entry = views.entryOf(id);
@@ -65,13 +67,9 @@ export function ThreadPage({ author, id }) {
         </CardContent>
       </Card>
       <Typography variant="h2" component="h2" className="section-title" sx={{ pt: 1, px: 0.5 }}>
-        {replies.length ? `${repliesLabel(replies.length)} here` : 'Replies'}
+        {replies.length ? t('thread.repliesHere', { count: replies.length }) : t('thread.repliesHeading')}
       </Typography>
-      <PostList
-        entries={replies}
-        pageSize={REPLY_PAGE_SIZE}
-        emptyText="No replies have reached this device. Replies live in the log of whoever wrote them, so some may still be on their way."
-      />
+      <PostList entries={replies} pageSize={REPLY_PAGE_SIZE} emptyText={t('thread.noReplies')} />
     </Stack>
   );
 }

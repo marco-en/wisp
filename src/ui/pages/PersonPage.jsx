@@ -14,14 +14,14 @@ import Typography from '@mui/material/Typography';
 import { useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { useNetworkState } from '../state/network.js';
-import { plural } from '../lib/format.js';
+import { useT } from '../i18n/index.jsx';
 import { IdLine, StatusDot } from '../components/common.jsx';
 import { UserAvatar } from '../components/UserAvatar.jsx';
 import { DisplayName, FollowButton } from '../components/people.jsx';
 import { FeedList, PostList } from '../components/posts.jsx';
-import { repliesLabel } from '../components/thread.jsx';
 
 export function PersonPage({ author }) {
+  const t = useT();
   const { store, rooms } = useServices();
   const views = useViews();
   const [tab, setTab] = useState('posts');
@@ -55,32 +55,34 @@ export function PersonPage({ author }) {
             </Typography>
           )}
           <Typography variant="body2" color="text.secondary" className="meta" sx={{ mt: 1 }}>
-            {plural(views.postCountOf(author), 'post')}
-            {views.replyCountBy(author) > 0 && ` · ${repliesLabel(views.replyCountBy(author))}`} ·{' '}
-            {plural(views.followersOf(author).size, 'follower')} · {views.followingOf(author).size} following
+            {t('people.posts', { count: views.postCountOf(author) })}
+            {views.replyCountBy(author) > 0 && ` · ${t('thread.replies', { count: views.replyCountBy(author) })}`} ·{' '}
+            {t('people.followers', { count: views.followersOf(author).size })} ·{' '}
+            {t('person.followingCount', { count: views.followingOf(author).size })}
           </Typography>
           {!store.latest(author) && <NotReachedYet author={author} />}
         </CardContent>
       </Card>
       <Tabs value={tab} onChange={(_event, next) => setTab(next)} className="person-tabs" sx={{ minHeight: 0 }}>
-        <Tab value="posts" label="Posts" className="tab-posts" />
-        <Tab value="replies" label="Replies" className="tab-replies" />
+        <Tab value="posts" label={t('person.tabPosts')} className="tab-posts" />
+        <Tab value="replies" label={t('person.tabReplies')} className="tab-replies" />
       </Tabs>
       {tab === 'posts' ? (
-        <FeedList items={feed} emptyText="No posts yet." />
+        <FeedList items={feed} emptyText={t('person.noPosts')} />
       ) : (
-        <PostList entries={replies} emptyText="No replies yet." />
+        <PostList entries={replies} emptyText={t('person.noReplies')} />
       )}
     </Stack>
   );
 }
 
 function NotReachedYet({ author }) {
+  const t = useT();
   const { searching, inRoom, rooms } = useNetworkState();
   if (!searching || !inRoom(author)) {
     return (
       <Typography color="text.secondary" sx={{ mt: 1.5 }}>
-        Nothing from this person has reached this device yet.
+        {t('person.notReached')}
       </Typography>
     );
   }
@@ -90,8 +92,8 @@ function NotReachedYet({ author }) {
       <StatusDot state="connecting" />
       <Typography color="text.secondary" className="muted searching">
         {Number.isFinite(others) && others > 0
-          ? `Looking for their posts: ${plural(others, 'peer')} in their room, connecting…`
-          : 'Looking for their posts. Nobody who has them is online right now; this page fills in as soon as someone is.'}
+          ? t('person.lookingWithPeers', { count: others })
+          : t('person.looking')}
       </Typography>
     </Stack>
   );

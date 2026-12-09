@@ -8,14 +8,16 @@ import { shortId } from '../../core/views.js';
 import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
+import { useT } from '../i18n/index.jsx';
 import { monoFamily } from '../theme.js';
 
 /** The display name, or a muted "Unnamed" for people without a profile. */
 export function DisplayName({ name }) {
+  const t = useT();
   if (name) return name;
   return (
     <Box component="span" className="unnamed" sx={{ fontStyle: 'italic', color: 'text.secondary' }}>
-      Unnamed
+      {t('common.unnamed')}
     </Box>
   );
 }
@@ -39,6 +41,7 @@ export function AuthorLink({ id, name }) {
 }
 
 export function FollowButton({ author, size = 'medium' }) {
+  const t = useT();
   const views = useViews();
   const publish = usePublish();
   const on = views.isFollowing(author);
@@ -50,7 +53,7 @@ export function FollowButton({ author, size = 'medium' }) {
       variant={on ? 'outlined' : 'contained'}
       onClick={() => publish('follow', { target: author, following: !on })}
     >
-      {on ? 'Following' : 'Follow'}
+      {t(on ? 'people.following' : 'people.follow')}
     </Button>
   );
 }

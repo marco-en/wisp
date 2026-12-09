@@ -14,14 +14,21 @@ import Typography from '@mui/material/Typography';
 import { BACKUP_EXTENSION, BackupError, MAX_BACKUP_BYTES, MIN_PASSWORD_LENGTH } from '../../core/backup.js';
 import { shortId } from '../../core/views.js';
 import { messageCount } from '../../core/devices.js';
-import { plural } from '../lib/format.js';
 import { useMe, useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { useToast } from '../state/toast.jsx';
+import { useI18n } from '../i18n/index.jsx';
+import { errorMessage } from '../i18n/errors.js';
 import { Section } from './common.jsx';
 
-const dateOf = (ts) => new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
-const messageOf = (err, prefix) => (err instanceof BackupError ? err.message : `${prefix}: ${err?.message ?? err}`);
+/**
+ * What went wrong, in the reader's language: a BackupError says which problem
+ * it is and gets translated; anything else is the browser's own words, which
+ * only the sentence around them can be.
+ */
+const reasonOf = (t, err, key) =>
+  err instanceof BackupError ? errorMessage(t, err) : t(key, { reason: String(err?.message ?? err) });
+
 /** Set before the reload that follows a restore, so the restored page can say it worked. */
 const restoredKey = (profileName) => `wisp/restored/${profileName}`;
 
@@ -45,6 +52,7 @@ function backupFileName(id, ts) {
 
 /** The Backup card of #/me: state of the last backup, download, restore. */
 export function BackupSection() {
+  const { t, fmt } = useI18n();
   const { backups, store, profileName, identity } = useServices();
   const me = useMe();
   useViews(); // re-render when the log grows, so "out of date" shows
@@ -54,40 +62,35 @@ export function BackupSection() {
   useEffect(() => {
     if (sessionStorage.getItem(restoredKey(profileName)) === null) return;
     sessionStorage.removeItem(restoredKey(profileName));
-    toast('Identity restored from the backup.', 'success');
+    toast(t('backup.restored'), 'success');
   }, [profileName, toast]);
 
   if (!identity.isRoot) {
     return (
-      <Section title="Backup" className="backup">
-        <Typography className="backup-status">
-          Backups are made on your main device, which holds your main key. A backup holds what you posted from every device.
-        </Typography>
+      <Section title={t('backup.title')} className="backup">
+        <Typography className="backup-status">{t('backup.onMainDevice')}</Typography>
       </Section>
     );
   }
 
   const last = backups.last;
   const seq = messageCount(store, me);
-  let status = 'No backup yet. If this browser’s data is lost, so is your identity.';
-  if (last && seq > last.seq) status = `Last backup: ${dateOf(last.at)}. You have posted, liked or followed since, so it is out of date.`;
-  else if (last) status = `Last backup: ${dateOf(last.at)}. It is up to date.`;
+  let status = t('backup.none');
+  if (last && seq > last.seq) status = t('backup.outOfDate', { date: fmt.date(last.at) });
+  else if (last) status = t('backup.upToDate', { date: fmt.date(last.at) });
 
   return (
-    <Section title="Backup" className="backup">
-      <Typography sx={{ mb: 1 }}>
-        A backup file holds your keys, your posts, likes and follows, and your images, encrypted with a password you choose. Use it to
-        get your identity back if this browser’s data is lost, or to move it to another device.
-      </Typography>
+    <Section title={t('backup.title')} className="backup">
+      <Typography sx={{ mb: 1 }}>{t('backup.intro')}</Typography>
       <Typography color="text.secondary" variant="body2" className="backup-status" sx={{ mb: 2 }}>
         {status}
       </Typography>
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
         <Button variant="contained" className="backup-open" onClick={() => setDialog('backup')}>
-          Download backup
+          {t('backup.download')}
         </Button>
         <Button variant="outlined" className="restore-open" onClick={() => setDialog('restore')}>
-          Restore from a backup
+          {t('backup.restore')}
         </Button>
       </Stack>
       {dialog === 'backup' && <BackupDialog onClose={() => setDialog(null)} />}
@@ -97,6 +100,7 @@ export function BackupSection() {
 }
 
 function BackupDialog({ onClose }) {
+  const { t, fmt } = useI18n();
   const { backups } = useServices();
   const me = useMe();
   const toast = useToast();
@@ -108,45 +112,45 @@ function BackupDialog({ onClose }) {
   const submit = async (event) => {
     event.preventDefault();
     event.stopPropagation(); // the dialog is a portal: React would bubble this submit to an enclosing form
-    if (password.length < MIN_PASSWORD_LENGTH) return setError(`Use at least ${MIN_PASSWORD_LENGTH} characters.`);
-    if (password !== confirm) return setError('The two passwords are different.');
+    if (password.length < MIN_PASSWORD_LENGTH) return setError(t('backup.tooShort', { min: MIN_PASSWORD_LENGTH }));
+    if (password !== confirm) return setError(t('backup.mismatch'));
     setError(null);
     setBusy(true);
     try {
       const result = await backups.create(password);
       saveFile(result.bytes, backupFileName(me, result.createdAt));
-      const missing = result.missingImages ? ` ${plural(result.missingImages, 'image')} of your posts ${result.missingImages === 1 ? 'is' : 'are'} not in this browser and could not be included.` : '';
-      toast(`Backup downloaded. Keep it somewhere other than this device.${missing}`, missing ? 'warning' : 'success');
+      const missing = result.missingImages > 0;
+      toast(
+        missing ? t('backup.downloadedMissing', { count: result.missingImages }) : t('backup.downloaded'),
+        missing ? 'warning' : 'success',
+      );
       onClose();
     } catch (err) {
-      setError(messageOf(err, 'Could not make the backup'));
+      setError(reasonOf(t, err, 'backup.couldNotMake'));
       setBusy(false);
     }
   };
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" className="backup-dialog" slotProps={{ paper: { component: 'form', onSubmit: submit } }}>
-      <DialogTitle>Download a backup</DialogTitle>
+      <DialogTitle>{t('backup.downloadTitle')}</DialogTitle>
       <DialogContent>
-        <Typography sx={{ mb: 2 }}>
-          Choose a password to encrypt the file. Anyone with the file and the password can post as you, and a forgotten password can’t be
-          recovered: a long phrase you will remember works best.
-        </Typography>
+        <Typography sx={{ mb: 2 }}>{t('backup.downloadIntro')}</Typography>
         <Stack spacing={2}>
           <TextField
             autoFocus
             type="password"
             name="password"
-            label="Password"
+            label={t('backup.password')}
             autoComplete="new-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            helperText={`At least ${MIN_PASSWORD_LENGTH} characters`}
+            helperText={t('backup.passwordHelp', { min: MIN_PASSWORD_LENGTH })}
           />
           <TextField
             type="password"
             name="confirm"
-            label="Repeat the password"
+            label={t('backup.repeatPassword')}
             autoComplete="new-password"
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
@@ -160,10 +164,10 @@ function BackupDialog({ onClose }) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>
-          Cancel
+          {t('common.cancel')}
         </Button>
         <Button type="submit" variant="contained" className="backup-submit" disabled={busy}>
-          {busy ? 'Encrypting…' : 'Download'}
+          {t(busy ? 'backup.encrypting' : 'backup.downloadAction')}
         </Button>
       </DialogActions>
     </Dialog>
@@ -175,6 +179,7 @@ function BackupDialog({ onClose }) {
  * restore it. The page reloads with the restored identity.
  */
 export function RestoreDialog({ onClose }) {
+  const { t, rich, fmt } = useI18n();
   const { backups, store, profileName } = useServices();
   const me = useMe();
   const views = useViews();
@@ -188,7 +193,7 @@ export function RestoreDialog({ onClose }) {
   const pick = (event) => {
     const chosen = event.target.files?.[0] ?? null;
     event.target.value = ''; // choosing the same file again still fires change
-    setError(chosen && chosen.size > MAX_BACKUP_BYTES ? 'This file is too large to be a Wisp backup.' : null);
+    setError(chosen && chosen.size > MAX_BACKUP_BYTES ? t('backup.fileTooLarge') : null);
     setFile(chosen && chosen.size <= MAX_BACKUP_BYTES ? chosen : null);
   };
 
@@ -198,7 +203,7 @@ export function RestoreDialog({ onClose }) {
     try {
       setOpened(await backups.open(new Uint8Array(await file.arrayBuffer()), password));
     } catch (err) {
-      setError(messageOf(err, 'Could not read the backup'));
+      setError(reasonOf(t, err, 'backup.couldNotRead'));
     }
     setBusy(false);
   };
@@ -212,7 +217,7 @@ export function RestoreDialog({ onClose }) {
       location.hash = '#/me';
       location.reload();
     } catch (err) {
-      setError(messageOf(err, 'Could not restore the backup'));
+      setError(reasonOf(t, err, 'backup.couldNotRestore'));
       setBusy(false);
     }
   };
@@ -231,24 +236,24 @@ export function RestoreDialog({ onClose }) {
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" className="restore-dialog" slotProps={{ paper: { component: 'form', onSubmit: submit } }}>
-      <DialogTitle>Restore from a backup</DialogTitle>
+      <DialogTitle>{t('backup.restoreTitle')}</DialogTitle>
       <DialogContent>
         {!opened ? (
           <Stack spacing={2}>
-            <Typography>Choose a backup file downloaded from Wisp, and enter the password it was made with.</Typography>
+            <Typography>{t('backup.restoreIntro')}</Typography>
             <input ref={input} type="file" className="restore-file" hidden onChange={pick} />
             <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', minWidth: 0 }}>
               <Button variant="outlined" onClick={() => input.current.click()} disabled={busy} sx={{ flex: 'none' }}>
-                Choose file
+                {t('common.chooseFile')}
               </Button>
               <Typography color="text.secondary" noWrap className="restore-file-name">
-                {file ? file.name : 'No file chosen'}
+                {file ? file.name : t('common.noFileChosen')}
               </Typography>
             </Stack>
             <TextField
               type="password"
               name="password"
-              label="Password"
+              label={t('backup.password')}
               autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
@@ -257,24 +262,24 @@ export function RestoreDialog({ onClose }) {
         ) : (
           <Stack spacing={2} className="restore-summary">
             <Typography>
-              Backup of <strong>{opened.name ?? 'an unnamed identity'}</strong> ({shortId(opened.id)}), made on {dateOf(opened.createdAt)}:{' '}
-              {plural(opened.messages.filter((m) => m.type === 'post').length, 'post')} and {plural(opened.blobs.length, 'image')}.
+              {rich('backup.summary', {
+                name: opened.name ?? t('backup.unnamedIdentity'),
+                id: shortId(opened.id),
+                date: fmt.date(opened.createdAt),
+                posts: t('backup.posts', { count: opened.messages.filter((m) => m.type === 'post').length }),
+                images: t('backup.images', { count: opened.blobs.length }),
+              })}
             </Typography>
             {sameIdentity ? (
-              <Typography>This is the identity already in this browser. Restoring adds whatever in the backup is missing here.</Typography>
+              <Typography>{t('backup.sameIdentity')}</Typography>
             ) : (
               <>
                 {ownMessages > 0 && (
                   <Alert severity="warning" className="restore-replaces">
-                    This replaces the identity in this browser, {current?.name ?? 'unnamed'} ({shortId(me)}). Download a backup of it first if
-                    you want to keep it: without one it is lost.
+                    {t('backup.replaces', { name: current?.name ?? t('common.unnamed'), id: shortId(me) })}
                   </Alert>
                 )}
-                <Typography>
-                  Use an identity on one device at a time: after restoring, stop using it in the browser this backup came from. If you posted
-                  from there after {dateOf(opened.createdAt)}, wait until those posts appear here before you post, so the two devices don’t write
-                  conflicting versions of your log.
-                </Typography>
+                <Typography>{t('backup.oneAtATime', { date: fmt.date(opened.createdAt) })}</Typography>
               </>
             )}
           </Stack>
@@ -287,15 +292,15 @@ export function RestoreDialog({ onClose }) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={busy}>
-          Cancel
+          {t('common.cancel')}
         </Button>
         {opened ? (
           <Button type="submit" variant="contained" className="restore-confirm" disabled={busy} color={ownMessages > 0 && !sameIdentity ? 'warning' : 'primary'}>
-            {busy ? 'Restoring…' : ownMessages > 0 && !sameIdentity ? 'Replace and restore' : 'Restore'}
+            {t(busy ? 'backup.restoring' : ownMessages > 0 && !sameIdentity ? 'backup.replaceAndRestore' : 'backup.restoreAction')}
           </Button>
         ) : (
           <Button type="submit" variant="contained" className="restore-submit" disabled={busy || !file || !password}>
-            {busy ? 'Decrypting…' : 'Open backup'}
+            {t(busy ? 'backup.decrypting' : 'backup.openBackup')}
           </Button>
         )}
       </DialogActions>

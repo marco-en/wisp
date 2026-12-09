@@ -28,12 +28,19 @@ const NAMESPACE = 'p2p-social/v1';
 const DEFAULT_SETTINGS = { internet: true, local: true, rooms: true, imagePrefetch: 'unmetered', turn: NO_TURN };
 const PROFILE_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
-/** A startup failure with a message meant for the person using the app. */
+/**
+ * A startup failure the UI shows as a full-page message. It names message keys
+ * rather than carrying English, so the page is in the reader's language
+ * (src/ui/components/Fatal.jsx); `detail` is for text that comes from the
+ * browser and can't be translated.
+ */
 export class BootError extends Error {
-  constructor(title, ...paragraphs) {
-    super(title);
-    this.title = title;
-    this.paragraphs = paragraphs;
+  constructor(titleKey, textKey = null, params = {}, detail = null) {
+    super(titleKey);
+    this.titleKey = titleKey;
+    this.textKey = textKey;
+    this.params = params;
+    this.detail = detail;
   }
 }
 
@@ -80,23 +87,11 @@ function isMetered() {
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
 
-  if (!PROFILE_RE.test(profileName)) {
-    throw new BootError('Invalid profile name', 'Use 1–32 letters, digits, "-" or "_", e.g. ?profile=alice.');
-  }
-  if (!window.isSecureContext) {
-    throw new BootError('A secure connection is required', 'Open this app over HTTPS, or on http://localhost while developing.');
-  }
-  if (!(await isSupported())) {
-    throw new BootError(
-      'This browser is not supported',
-      'Wisp needs Ed25519 and X25519 in the Web Crypto API. Use a current version of Chrome, Edge, Firefox or Safari.',
-    );
-  }
+  if (!PROFILE_RE.test(profileName)) throw new BootError('boot.invalidProfile', 'boot.invalidProfileText');
+  if (!window.isSecureContext) throw new BootError('boot.insecure', 'boot.insecureText');
+  if (!(await isSupported())) throw new BootError('boot.unsupported', 'boot.unsupportedText');
   if (!(await lockProfile(profileName))) {
-    throw new BootError(
-      'Already open in another tab',
-      `The profile "${profileName}" is open in another tab of this browser. Use that tab, or open a different profile by adding ?profile=<name> to the address.`,
-    );
+    throw new BootError('boot.alreadyOpen', 'boot.alreadyOpenText', { profile: profileName });
   }
 
   if (profileName !== 'default') document.title = `${profileName} · Wisp`;

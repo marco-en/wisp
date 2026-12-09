@@ -22,12 +22,12 @@ function encodeInWorker(file) {
     worker.onmessage = ({ data: { id, result, error } }) => {
       const call = pending.get(id);
       pending.delete(id);
-      if (error) call?.reject(new ImageError(error));
+      if (error) call?.reject(new ImageError(error.message, error.code, error.params));
       else call?.resolve(result);
     };
     worker.onerror = () => {
       // The worker can't run here: fail what's waiting, and encode on the page from now on.
-      for (const call of pending.values()) call.reject(new ImageError('retry-on-page'));
+      for (const call of pending.values()) call.reject(new ImageError('retry-on-page', 'image.retryOnPage'));
       pending.clear();
       worker = false;
     };
@@ -44,7 +44,7 @@ async function encode(file) {
     try {
       return await encodeInWorker(file);
     } catch (err) {
-      if (err.message !== 'retry-on-page') throw err;
+      if (err.code !== 'image.retryOnPage') throw err;
     }
   }
   const { encodeImage } = await import('./image-encode.js');
@@ -62,7 +62,7 @@ function dimensions(file) {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new ImageError("This browser can't open this image format."));
+      reject(new ImageError("This browser can't open this image format.", 'image.unreadable'));
     };
     img.src = url;
   });
@@ -70,11 +70,14 @@ function dimensions(file) {
 
 /** Check, encode and hash a picked file. */
 export async function prepareImage(file) {
-  if (!file.type.startsWith('image/')) throw new ImageError('Only images can be attached.');
-  if (file.size > IMAGE_RULES.maxFileBytes) throw new ImageError(sourceProblem({ size: file.size, width: 1, height: 1 }));
+  if (!file.type.startsWith('image/')) throw new ImageError('Only images can be attached.', 'image.notAnImage');
+  // Checked before decoding too: a 500 MB file should be refused without the
+  // browser being asked to open it.
+  const tooLarge = sourceProblem({ size: file.size, width: 1, height: 1 });
+  if (tooLarge) throw tooLarge;
   const { width, height } = await dimensions(file);
   const problem = sourceProblem({ size: file.size, width, height });
-  if (problem) throw new ImageError(problem);
+  if (problem) throw problem;
 
   const { display, zoom, thumb } = await encode(file);
   const withHash = async (version) => ({ ...version, hash: await hashB64url(version.bytes) });

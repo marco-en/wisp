@@ -19,6 +19,7 @@ import Typography from '@mui/material/Typography';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import { useServices } from '../state/services.jsx';
 import { useBlobUrls, useNearScreen, thumbUrl } from '../state/media.js';
+import { useT } from '../i18n/index.jsx';
 
 const ImageViewer = lazy(() => import('./ImageViewer.jsx'));
 
@@ -85,15 +86,16 @@ export function PostImages({ images, sensitive = false }) {
 }
 
 function Tile({ image, index, count, source, hidden, onOpen, onRetry }) {
+  const t = useT();
   const [loaded, setLoaded] = useState(false);
-  const label = image.alt ?? (count > 1 ? `Image ${index + 1} of ${count}` : 'Image');
+  const label = image.alt ?? (count > 1 ? t('images.imageOf', { n: index + 1, count }) : t('images.image'));
   const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' };
   return (
     <Box className="post-image" sx={{ position: 'relative', minWidth: 0, minHeight: 0, ...(count === 3 && index === 0 ? { gridRow: '1 / span 2' } : {}), ...(count === 1 ? { height: '100%' } : {}) }}>
       <ButtonBase
         onClick={onOpen}
         disabled={hidden}
-        aria-label={hidden ? undefined : `Open ${label}`}
+        aria-label={hidden ? undefined : t('images.open', { label })}
         sx={{ ...fill, display: 'block', overflow: 'hidden' }}
       >
         <Box component="img" src={thumbUrl(image.thumb)} alt="" aria-hidden sx={{ ...fill, filter: `blur(${hidden ? 24 : 12}px)`, transform: 'scale(1.15)' }} />
@@ -108,12 +110,12 @@ function Tile({ image, index, count, source, hidden, onOpen, onRetry }) {
           />
         )}
       </ButtonBase>
-      {image.alt && !hidden && <Badge sx={{ left: 8 }}>ALT</Badge>}
+      {image.alt && !hidden && <Badge sx={{ left: 8 }}>{t('images.alt')}</Badge>}
       {source.status === 'waiting' && !hidden && (
         <Box sx={{ position: 'absolute', right: 8, bottom: 8, display: 'flex', alignItems: 'center', gap: 0.5 }}>
-          <Badge sx={{ position: 'static' }}>Not available yet</Badge>
+          <Badge sx={{ position: 'static' }}>{t('common.notAvailableYet')}</Badge>
           <Button size="small" variant="contained" color="inherit" onClick={onRetry} sx={{ minWidth: 0, py: 0, px: 1, fontSize: '0.75rem', color: 'text.primary' }}>
-            Retry
+            {t('common.retry')}
           </Button>
         </Box>
       )}
@@ -145,15 +147,16 @@ function Badge({ children, sx }) {
 }
 
 function SensitiveCover({ onShow }) {
+  const t = useT();
   return (
     <Box
       className="sensitive-cover"
       sx={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, bgcolor: 'rgba(0, 0, 0, 0.35)', color: '#fff', textAlign: 'center', p: 2 }}
     >
       <VisibilityOffIcon />
-      <Typography sx={{ fontWeight: 650 }}>Sensitive content</Typography>
+      <Typography sx={{ fontWeight: 650 }}>{t('images.sensitive')}</Typography>
       <Button variant="contained" color="inherit" onClick={onShow} sx={{ color: 'text.primary' }}>
-        Show
+        {t('common.show')}
       </Button>
     </Box>
   );

@@ -10,22 +10,30 @@ import { useMe, useServices } from '../../state/services.jsx';
 import { useViews } from '../../state/views.jsx';
 import { useNetworkState } from '../../state/network.js';
 import { useEmitterVersion, useNow } from '../../state/useEmitter.js';
-import { hostOf, plural, timeAgo } from '../../lib/format.js';
+import { useI18n, useT } from '../../i18n/index.jsx';
+import { hostOf } from '../../lib/format.js';
 import { Section, StatusDot } from '../../components/common.jsx';
 import { UserAvatar } from '../../components/UserAvatar.jsx';
 import { AuthorLink, ShortId } from '../../components/people.jsx';
 import { monoFamily } from '../../theme.js';
 
-const SOURCE_LABELS = { internet: 'internet', local: 'this browser', manual: 'invite' };
-const ROOM_REASONS = {
-  own: 'your room',
-  viewing: 'viewing',
-  follow: 'following',
-  ref: 'a post someone passed on',
-  recent: 'viewed recently',
-  leaving: 'leaving',
+// Message keys, resolved where they are shown. A value this device has never
+// seen a name for falls through to the raw one, which is better than nothing
+// when a newer peer or a newer Rooms uses a word this build doesn't know.
+const SOURCE_LABELS = {
+  internet: 'network.sourceInternet',
+  local: 'network.sourceLocal',
+  manual: 'network.sourceManual',
 };
-const TRACKER_STATES = { open: 'connected', connecting: 'connecting…' };
+const ROOM_REASONS = {
+  own: 'network.reasonOwn',
+  viewing: 'network.reasonViewing',
+  follow: 'network.reasonFollow',
+  ref: 'network.reasonRef',
+  recent: 'network.reasonRecent',
+  leaving: 'network.reasonLeaving',
+};
+const TRACKER_STATES = { open: 'network.trackerOpen', connecting: 'network.trackerConnecting' };
 
 /** A list of status rows, separated by dividers; muted details go to the right. */
 function StatusList({ className = '', children }) {
@@ -60,29 +68,33 @@ function Detail({ children, className = '', push = false }) {
 const Badge = ({ label }) => <Chip className="badge" label={label} size="small" color="primary" variant="outlined" />;
 
 export function TrackersCard() {
+  const t = useT();
   const { internetEnabled, trackers } = useNetworkState();
   return (
-    <Section title="Trackers">
+    <Section title={t('network.trackers')}>
       {internetEnabled ? (
         <StatusList className="trackers">
-          {trackers.map((t) => (
-            <StatusRow key={t.url}>
-              <StatusDot state={t.state} />
+          {trackers.map((tracker) => (
+            <StatusRow key={tracker.url}>
+              <StatusDot state={tracker.state} />
               <Typography component="span" sx={{ fontFamily: monoFamily, fontSize: '0.85em' }} className="mono">
-                {hostOf(t.url)}
+                {hostOf(tracker.url)}
               </Typography>
-              <Detail push>{TRACKER_STATES[t.state] ?? t.error ?? 'disconnected'}</Detail>
+              <Detail push>
+                {TRACKER_STATES[tracker.state] ? t(TRACKER_STATES[tracker.state]) : (tracker.error ?? t('network.trackerClosed'))}
+              </Detail>
             </StatusRow>
           ))}
         </StatusList>
       ) : (
-        <Typography color="text.secondary">Internet discovery is off.</Typography>
+        <Typography color="text.secondary">{t('network.internetOff')}</Typography>
       )}
     </Section>
   );
 }
 
 export function RoomsCard() {
+  const t = useT();
   const me = useMe();
   const views = useViews();
   const { rooms: roomsService } = useServices();
@@ -91,8 +103,8 @@ export function RoomsCard() {
 
   const sorted = [...rooms].sort((a, b) => (a.author === me ? 0 : 1) - (b.author === me ? 0 : 1));
   let content;
-  if (!roomsEnabled) content = <Typography color="text.secondary">Author rooms are off.</Typography>;
-  else if (!sorted.length) content = <Typography color="text.secondary">No rooms yet.</Typography>;
+  if (!roomsEnabled) content = <Typography color="text.secondary">{t('network.roomsOff')}</Typography>;
+  else if (!sorted.length) content = <Typography color="text.secondary">{t('network.noRooms')}</Typography>;
   else {
     content = (
       <StatusList className="rooms">
@@ -103,14 +115,17 @@ export function RoomsCard() {
               <StatusDot state={room.holders ? 'open' : internetEnabled ? 'connecting' : 'off'} />
               {room.author === me ? (
                 <Typography component="span" className="author" sx={{ fontWeight: 650 }}>
-                  You
+                  {t('shell.you')}
                 </Typography>
               ) : (
                 <AuthorLink id={room.author} name={views.nameOf(room.author)} />
               )}
-              <Badge label={ROOM_REASONS[reason] ?? reason ?? ''} />
+              <Badge label={ROOM_REASONS[reason] ? t(ROOM_REASONS[reason]) : (reason ?? '')} />
               <Detail push className="room-count">
-                {`${room.holders} connected` + (room.others === null ? '' : ` · ${Number.isFinite(room.others) ? room.others : '?'} in room`)}
+                {t('network.roomConnected', { count: room.holders }) +
+                  (room.others === null
+                    ? ''
+                    : ` · ${Number.isFinite(room.others) ? t('network.roomOthers', { count: room.others }) : t('network.roomOthersUnknown')}`)}
               </Detail>
             </StatusRow>
           );
@@ -119,9 +134,9 @@ export function RoomsCard() {
     );
   }
   return (
-    <Section title={`Author rooms (${rooms.length})`}>
+    <Section title={t('network.authorRooms', { count: rooms.length })}>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Tracker rooms where the people who have someone’s posts meet. “Connected” counts peers you are linked to that have them.
+        {t('network.authorRoomsDesc')}
       </Typography>
       {content}
     </Section>
@@ -129,12 +144,13 @@ export function RoomsCard() {
 }
 
 export function PeersCard() {
+  const { t, fmt } = useI18n();
   const me = useMe();
   const views = useViews();
   const now = useNow();
   const { peers } = useNetworkState();
   return (
-    <Section title={`Peers (${peers.length})`}>
+    <Section title={t('network.peersTitle', { count: peers.length })}>
       {peers.length ? (
         <StatusList>
           {peers.map((peer, i) => {
@@ -143,34 +159,43 @@ export function PeersCard() {
               // Index keys: the rows hold no state.
               <StatusRow key={i}>
                 {peer.remote ? <UserAvatar id={peer.remote} name={views.nameOf(peer.remote)} size="small" /> : <StatusDot state="connecting" />}
-                {peer.remote ? <AuthorLink id={peer.remote} name={views.nameOf(peer.remote)} /> : <Detail>Handshaking…</Detail>}
+                {peer.remote ? (
+                  <AuthorLink id={peer.remote} name={views.nameOf(peer.remote)} />
+                ) : (
+                  <Detail>{t('network.handshaking')}</Detail>
+                )}
                 {peer.remote && <ShortId id={peer.remote} />}
-                <Badge label={SOURCE_LABELS[peer.source] ?? peer.source ?? 'unknown'} />
+                <Badge
+                  label={SOURCE_LABELS[peer.source] ? t(SOURCE_LABELS[peer.source]) : (peer.source ?? t('network.sourceUnknown'))}
+                />
                 {roomAuthor && (
                   <Detail push className="via">
-                    {roomAuthor === me ? 'via your room' : `via ${views.nameOf(roomAuthor) ?? shortId(roomAuthor)}’s room`}
+                    {roomAuthor === me
+                      ? t('network.viaYourRoom')
+                      : t('network.viaRoom', { name: views.nameOf(roomAuthor) ?? shortId(roomAuthor) })}
                   </Detail>
                 )}
-                <Detail push={!roomAuthor}>{timeAgo(peer.since, now)}</Detail>
+                <Detail push={!roomAuthor}>{fmt.timeAgo(peer.since, now)}</Detail>
               </StatusRow>
             );
           })}
         </StatusList>
       ) : (
-        <Typography color="text.secondary">No peers connected yet.</Typography>
+        <Typography color="text.secondary">{t('network.noPeers')}</Typography>
       )}
     </Section>
   );
 }
 
 export function DeviceCard() {
+  const t = useT();
   const { store } = useServices();
   useEmitterVersion(store, ['message']);
   const authors = store.authors().length;
   return (
-    <Section title="This device">
+    <Section title={t('network.thisDevice')}>
       <Typography>
-        {plural(store.size, 'message')} from {authors} {authors === 1 ? 'person' : 'people'} stored in this browser.
+        {t('network.storedMessages', { messages: t('network.messages', { count: store.size }), count: authors })}
       </Typography>
     </Section>
   );

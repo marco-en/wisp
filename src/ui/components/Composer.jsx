@@ -37,14 +37,20 @@ import { usePublish } from '../state/actions.js';
 import { useToast } from '../state/toast.jsx';
 import { usePersistentState } from '../state/usePersistentState.js';
 import { draftImages, useDraftImages } from '../state/draftImages.js';
+import { useI18n, useT } from '../i18n/index.jsx';
+import { imageMessage } from '../i18n/errors.js';
 import { imageEntry, preparedBytes, prepareImage } from '../lib/images.js';
 import { QuoteCard, refOf } from './thread.jsx';
 
 const COUNTER_FROM = 500; // show characters left once fewer than this remain
 const ENVELOPE_BYTES = 400; // author, seq, prev, ts, type and signature around the body
 
-const megabytes = (bytes) =>
-  bytes < 1024 * 1024 ? `${bytes && Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+// What the form shows for a post, a reply and a quote rewisp, by message key.
+const KINDS = {
+  post: { label: 'composer.newPost', placeholder: 'composer.postPlaceholder', submit: 'composer.post' },
+  reply: { label: 'composer.reply', placeholder: 'composer.replyPlaceholder', submit: 'composer.reply' },
+  quote: { label: 'composer.quote', placeholder: 'composer.quotePlaceholder', submit: 'composer.rewisp' },
+};
 
 /** Bytes of every image version in your own posts, replies included: this is about the device, not the feed. */
 function useOwnImageBytes() {
@@ -68,6 +74,7 @@ function useOwnImageBytes() {
  * @param {boolean}  [options.focus]     take the caret on mount: for a dialog, which was asked for
  */
 export function Composer({ replyTo = null, quote = null, onDone, embedded = false, focus = false }) {
+  const { t, fmt } = useI18n();
   const { blobs } = useServices();
   const views = useViews();
   const publish = usePublish();
@@ -92,9 +99,9 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
   const addFiles = (fileList) => {
     const files = [...fileList];
     const images = files.filter((file) => file.type.startsWith('image/'));
-    if (images.length < files.length) toast('Only images can be attached.', 'warning');
+    if (images.length < files.length) toast(t('composer.onlyImages'), 'warning');
     const room = LIMITS.images - draft.get().length;
-    if (images.length > room) toast(`Up to ${LIMITS.images} images per post.`, 'warning');
+    if (images.length > room) toast(t('composer.upToImages', { count: LIMITS.images }), 'warning');
     for (const file of images.slice(0, Math.max(0, room))) {
       const id = randomId(8);
       draft.add({ id, name: file.name, isGif: file.type === 'image/gif', status: 'processing', prepared: null, previewUrl: null, alt: '' });
@@ -104,7 +111,7 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
           if (others.length === draft.get().length) return; // removed while it was encoding
           if (others.some((item) => item.prepared?.display.hash === prepared.display.hash)) {
             draft.remove(id);
-            toast('This image is already attached.', 'warning');
+            toast(t('composer.alreadyAttached'), 'warning');
             return;
           }
           const previewUrl = URL.createObjectURL(new Blob([prepared.display.bytes], { type: prepared.display.type }));
@@ -112,7 +119,13 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
         },
         (err) => {
           draft.remove(id);
-          toast(`${file.name || 'Image'}: ${err.message}`, 'error');
+          toast(
+            t('composer.imageFailed', {
+              name: file.name || t('composer.unnamedImage'),
+              reason: imageMessage(t, err),
+            }),
+            'error',
+          );
         },
       );
     }
@@ -134,7 +147,7 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
     if (replyTo) body.reply = views.replyRefsTo(replyTo);
     if (quote) body.quote = refOf(quote);
     if (utf8(canonicalize(body)).length + ENVELOPE_BYTES > MAX_MESSAGE_BYTES) {
-      toast('Too long to post with these images: shorten the text or the image descriptions.', 'error');
+      toast(t('composer.tooLong'), 'error');
       return;
     }
     setBusy(true);
@@ -151,7 +164,7 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
         onDone?.();
       }
     } catch (err) {
-      toast(`Could not save the images: ${err.message}`, 'error');
+      toast(t('composer.couldNotSaveImages', { reason: err.message }), 'error');
     } finally {
       setBusy(false);
     }
@@ -170,12 +183,6 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
   };
 
   const altItem = items.find((item) => item.id === altFor);
-  const label = { post: 'New post', reply: 'Reply', quote: 'Quote' }[kind];
-  const placeholder = {
-    post: "What's on your mind?",
-    reply: 'Write a reply',
-    quote: 'Add something of your own',
-  }[kind];
 
   const form = (
     <Box
@@ -189,7 +196,7 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
     >
       {replyTo && (
         <Typography variant="body2" color="text.secondary" className="replying-to" sx={{ mb: 0.5 }}>
-          Replying to {views.nameOf(views.authorOf(replyTo)) ?? 'them'}
+          {t('composer.replyingTo', { name: views.nameOf(views.authorOf(replyTo)) ?? t('composer.them') })}
         </Typography>
       )}
       <TextField
@@ -209,13 +216,13 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
             event.currentTarget.closest('form').requestSubmit();
           }
         }}
-        placeholder={placeholder}
+        placeholder={t(KINDS[kind].placeholder)}
         multiline
         minRows={3}
         fullWidth
         variant="standard"
         slotProps={{
-          htmlInput: { maxLength: LIMITS.postLength, 'aria-label': label },
+          htmlInput: { maxLength: LIMITS.postLength, 'aria-label': t(KINDS[kind].label) },
           input: { disableUnderline: true, sx: { fontSize: '1.05rem' } },
         }}
       />
@@ -230,14 +237,14 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
       )}
       {items.some((item) => item.isGif) && (
         <Typography variant="caption" color="text.secondary" component="p" className="gif-note" sx={{ mt: 0.5 }}>
-          GIFs are posted as a still picture: only the first frame.
+          {t('composer.gifNote')}
         </Typography>
       )}
 
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center', borderTop: 1, borderColor: 'divider', pt: 1, mt: 1 }}>
-        <Tooltip title="Add images (or paste, or drop them here)">
+        <Tooltip title={t('composer.addImagesHint')}>
           <span>
-            <IconButton aria-label="Add images" className="attach" onClick={() => fileInput.current.click()} disabled={items.length >= LIMITS.images} sx={{ ml: -1 }}>
+            <IconButton aria-label={t('composer.addImages')} className="attach" onClick={() => fileInput.current.click()} disabled={items.length >= LIMITS.images} sx={{ ml: -1 }}>
               <AddPhotoAlternateOutlinedIcon />
             </IconButton>
           </span>
@@ -265,19 +272,20 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
             onClick={() => setSensitive(!sensitive)}
             sx={sensitive ? undefined : { color: 'text.secondary' }}
           >
-            Sensitive
+            {t('composer.sensitive')}
           </Button>
         )}
         <Typography variant="caption" color="text.secondary" className="image-total" sx={{ mr: 'auto', display: { xs: 'none', sm: 'block' } }}>
           {ownBytes + draftBytes > 0
-            ? `Your images: ${megabytes(ownBytes)}${draftBytes ? ` · this one adds ${megabytes(draftBytes)}` : ''}`
-            : 'Ctrl/⌘ + Enter to send'}
+            ? t('composer.yourImages', { size: fmt.size(ownBytes) }) +
+              (draftBytes ? ` · ${t('composer.addsThis', { size: fmt.size(draftBytes) })}` : '')
+            : t('composer.sendHint')}
         </Typography>
         <Typography variant="body2" color="warning.main" className="counter" sx={{ ml: 'auto' }}>
-          {left < COUNTER_FROM ? left : ''}
+          {left < COUNTER_FROM ? fmt.number(left) : ''}
         </Typography>
         <Button type="submit" variant="contained" className="submit" disabled={!canPost}>
-          {processing ? 'Preparing…' : { post: 'Post', reply: 'Reply', quote: 'Rewisp' }[kind]}
+          {t(processing ? 'composer.preparing' : KINDS[kind].submit)}
         </Button>
       </Stack>
       {altItem && <AltDialog draft={draft} item={altItem} onClose={() => setAltFor(null)} />}
@@ -295,7 +303,8 @@ export function Composer({ replyTo = null, quote = null, onDone, embedded = fals
 }
 
 function DraftImage({ draft, item, index, count, onAlt }) {
-  const label = `image ${index + 1}`;
+  const t = useT();
+  const label = t('composer.imageLabel', { n: index + 1 });
   const overlay = { bgcolor: 'rgba(0, 0, 0, 0.6)', color: '#fff', '&:hover': { bgcolor: 'rgba(0, 0, 0, 0.8)' } };
   return (
     <Box
@@ -306,26 +315,26 @@ function DraftImage({ draft, item, index, count, onAlt }) {
       {item.previewUrl ? (
         <Box component="img" src={item.previewUrl} alt={item.alt || ''} sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       ) : (
-        <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }} aria-label={`Preparing ${label}`}>
+        <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }} aria-label={t('composer.preparingImage', { label })}>
           <CircularProgress size={24} />
         </Box>
       )}
-      <IconButton size="small" aria-label={`Remove ${label}`} className="remove" onClick={() => draft.remove(item.id)} sx={{ position: 'absolute', top: 4, right: 4, p: 0.25, ...overlay }}>
+      <IconButton size="small" aria-label={t('composer.removeImage', { label })} className="remove" onClick={() => draft.remove(item.id)} sx={{ position: 'absolute', top: 4, right: 4, p: 0.25, ...overlay }}>
         <CloseIcon fontSize="small" />
       </IconButton>
       {item.status === 'ready' && (
         <Stack direction="row" sx={{ position: 'absolute', left: 4, right: 4, bottom: 4, alignItems: 'center' }}>
           <Button size="small" className="alt-button" onClick={onAlt} sx={{ minWidth: 0, px: 0.75, py: 0, fontSize: '0.7rem', fontWeight: 700, ...overlay }}>
-            {item.alt ? 'ALT ✓' : '+ ALT'}
+            {t(item.alt ? 'composer.altSet' : 'composer.altAdd')}
           </Button>
           <Box sx={{ ml: 'auto', display: 'flex', gap: 0.25 }}>
             {index > 0 && (
-              <IconButton size="small" aria-label={`Move ${label} earlier`} onClick={() => draft.move(item.id, -1)} sx={{ p: 0.1, ...overlay }}>
+              <IconButton size="small" aria-label={t('composer.moveEarlier', { label })} onClick={() => draft.move(item.id, -1)} sx={{ p: 0.1, ...overlay }}>
                 <ChevronLeftIcon fontSize="small" />
               </IconButton>
             )}
             {index < count - 1 && (
-              <IconButton size="small" aria-label={`Move ${label} later`} onClick={() => draft.move(item.id, 1)} sx={{ p: 0.1, ...overlay }}>
+              <IconButton size="small" aria-label={t('composer.moveLater', { label })} onClick={() => draft.move(item.id, 1)} sx={{ p: 0.1, ...overlay }}>
                 <ChevronRightIcon fontSize="small" />
               </IconButton>
             )}
@@ -337,6 +346,7 @@ function DraftImage({ draft, item, index, count, onAlt }) {
 }
 
 function AltDialog({ draft, item, onClose }) {
+  const { t, fmt } = useI18n();
   const [alt, setAlt] = useState(item.alt);
   const save = (event) => {
     event.preventDefault();
@@ -347,7 +357,7 @@ function AltDialog({ draft, item, onClose }) {
   };
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" className="alt-dialog" slotProps={{ paper: { component: 'form', onSubmit: save } }}>
-      <DialogTitle>Describe this image</DialogTitle>
+      <DialogTitle>{t('composer.describeImage')}</DialogTitle>
       <DialogContent>
         {item.previewUrl && (
           <Box component="img" src={item.previewUrl} alt="" sx={{ display: 'block', maxWidth: '100%', maxHeight: 240, mx: 'auto', mb: 2, borderRadius: 1 }} />
@@ -357,18 +367,18 @@ function AltDialog({ draft, item, onClose }) {
           name="alt"
           value={alt}
           onChange={(event) => setAlt(event.target.value)}
-          placeholder="What does it show? People who can't see it will hear this."
+          placeholder={t('composer.altPlaceholder')}
           multiline
           minRows={2}
           fullWidth
-          helperText={`${alt.length} / ${LIMITS.altLength}`}
-          slotProps={{ htmlInput: { maxLength: LIMITS.altLength, 'aria-label': 'Image description' } }}
+          helperText={`${fmt.number(alt.length)} / ${fmt.number(LIMITS.altLength)}`}
+          slotProps={{ htmlInput: { maxLength: LIMITS.altLength, 'aria-label': t('composer.altLabel') } }}
         />
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{t('common.cancel')}</Button>
         <Button type="submit" variant="contained">
-          Save
+          {t('common.save')}
         </Button>
       </DialogActions>
     </Dialog>
@@ -381,9 +391,10 @@ function AltDialog({ draft, item, onClose }) {
  * above the box, so you can see it while the feed is behind the dialog.
  */
 export function ComposerDialog({ replyTo = null, quote = null, onClose }) {
+  const t = useT();
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" className="composer-dialog">
-      <DialogTitle>{replyTo ? 'Reply' : 'Rewisp with a comment'}</DialogTitle>
+      <DialogTitle>{t(replyTo ? 'composer.replyDialogTitle' : 'composer.quoteDialogTitle')}</DialogTitle>
       <DialogContent>
         {replyTo && <QuoteCard quote={refOf(replyTo)} className="parent" />}
         <Composer replyTo={replyTo} quote={quote} onDone={onClose} embedded focus />

@@ -37,10 +37,20 @@ export const MIN_PASSWORD_LENGTH = 8;
 /** Larger files are refused before they are read: a browser tab can't comfortably hold more. */
 export const MAX_BACKUP_BYTES = 512 * 1024 * 1024;
 
-/** A backup problem, with a message meant for the person using the app. */
-export class BackupError extends Error {}
+/**
+ * A problem worth telling the person about. `code` says which problem, so the
+ * interface can translate it (src/ui/i18n/errors.js); the message is the
+ * English wording, which is what shows for a code a language has no entry for.
+ */
+export class BackupError extends Error {
+  constructor(message, code = null, params = {}) {
+    super(message);
+    this.code = code;
+    this.params = params;
+  }
+}
 
-const damaged = () => new BackupError('This backup file is damaged or incomplete.');
+const damaged = () => new BackupError('This backup file is damaged or incomplete.', 'backup.damaged');
 
 function withLength(bytes) {
   const out = new Uint8Array(4 + bytes.length);
@@ -77,15 +87,19 @@ function imageHashes(messages) {
  *   missingImages: referenced images this browser doesn't hold, left out.
  */
 export async function createBackup({ identity, store, blobs = null, password, iterations = PBKDF2_ITERATIONS, now = Date.now() }) {
-  if (!identity.isRoot) throw new BackupError('Backups are made on your main device: this device doesn’t hold your main key.');
+  if (!identity.isRoot) {
+    throw new BackupError('Backups are made on your main device: this device doesn’t hold your main key.', 'backup.notMainDevice');
+  }
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
-    throw new BackupError(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`);
+    throw new BackupError(`Use a password of at least ${MIN_PASSWORD_LENGTH} characters.`, 'backup.passwordTooShort', {
+      min: MIN_PASSWORD_LENGTH,
+    });
   }
   let keys;
   try {
     keys = await exportKeyPairs(identity.keyPairs);
   } catch {
-    throw new BackupError("This browser won't export your keys, so they can't be backed up.");
+    throw new BackupError("This browser won't export your keys, so they can't be backed up.", 'backup.keysNotExportable');
   }
 
   const messages = linkDevices(store)
@@ -120,9 +134,9 @@ export async function createBackup({ identity, store, blobs = null, password, it
  */
 export async function openBackup(file, password) {
   const bytes = file instanceof Uint8Array ? file : new Uint8Array(file);
-  if (bytes.length > MAX_BACKUP_BYTES) throw new BackupError('This file is too large to be a Wisp backup.');
+  if (bytes.length > MAX_BACKUP_BYTES) throw new BackupError('This file is too large to be a Wisp backup.', 'backup.tooLarge');
   if (bytes.length < MAGIC.length || fromAscii(bytes.subarray(0, MAGIC.length)) !== MAGIC) {
-    throw new BackupError('This is not a Wisp backup file.');
+    throw new BackupError('This is not a Wisp backup file.', 'backup.notABackup');
   }
 
   let params, ct;
@@ -135,7 +149,7 @@ export async function openBackup(file, password) {
   try {
     payload = await decryptBytesWithPassword(password, params, ct);
   } catch {
-    throw new BackupError('Wrong password, or the file is damaged.');
+    throw new BackupError('Wrong password, or the file is damaged.', 'backup.wrongPassword');
   }
 
   let manifest, blobBytes;
@@ -145,7 +159,10 @@ export async function openBackup(file, password) {
     throw damaged();
   }
   if (Number.isInteger(manifest?.v) && manifest.v > VERSION) {
-    throw new BackupError('This backup was made by a newer version of Wisp. Update this page (reload it) and try again.');
+    throw new BackupError(
+      'This backup was made by a newer version of Wisp. Update this page (reload it) and try again.',
+      'backup.newerVersion',
+    );
   }
   const { id, createdAt, keys, messages, blobs } = manifest ?? {};
   // The root log, and the logs of the devices it lists.
@@ -203,6 +220,7 @@ export async function restoreBackup(backup, { backend, store, blobs = null }) {
   if (failed?.status === 'conflict') {
     throw new BackupError(
       "This browser already holds a different version of this identity's posts, so the backup can't be restored here without forking its log.",
+      'backup.forked',
     );
   }
   if (failed) throw damaged();
