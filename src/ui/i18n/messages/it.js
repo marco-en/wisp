@@ -170,6 +170,15 @@ export const messages = {
   },
   'thread.missingLooking': 'Cerco questo messaggio. Comparirà qui appena qualcuno che lo ha sarà online.',
   'thread.missingNotYet': 'Questo messaggio non è ancora arrivato a questo dispositivo.',
+  'thread.fromLink': 'Questo wisp è arrivato con il link, e la sua firma è valida. Sto cercando il resto della conversazione.',
+
+  'share.action': 'Condividi questo wisp',
+  'share.title': 'Un wisp',
+  'share.share': 'Condividi…',
+  'share.copyLink': 'Copia il link',
+  'share.copySeeded': 'Copia il link con il wisp dentro',
+  'share.copySeededHint': 'Si apre anche se nessuno è in linea, e mostra il testo a chiunque gestisca il link',
+  'share.copied': 'Link copiato.',
 
   'images.image': 'Immagine',
   'images.imageOf': 'Immagine {n} di {count}',

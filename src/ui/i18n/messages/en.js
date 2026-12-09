@@ -182,6 +182,16 @@ export const messages = {
   'thread.rewispedByMany': { one: '{first} and {count} other rewisped', other: '{first} and {count} others rewisped' },
   'thread.missingLooking': 'Looking for this post. It appears here as soon as someone who has it is online.',
   'thread.missingNotYet': 'This post hasn’t reached this device yet.',
+  'thread.fromLink': 'This wisp came with the link, and its signature checks out. Looking for the rest of the thread.',
+
+  // ------------------------------------------------------------------ share
+  'share.action': 'Share this wisp',
+  'share.title': 'A wisp',
+  'share.share': 'Share…',
+  'share.copyLink': 'Copy link',
+  'share.copySeeded': 'Copy link with the wisp in it',
+  'share.copySeededHint': 'Opens even when nobody is online, and shows the text to whoever handles the link',
+  'share.copied': 'Link copied.',
 
   // ----------------------------------------------------------------- images
   'images.image': 'Image',

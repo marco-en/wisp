@@ -3,29 +3,12 @@
 //
 //   p2ps1.<base64url(deflate-raw(JSON { t: type, s: sdp }))>
 
-import { b64url, fromB64url, utf8, fromUtf8, concatBytes } from '../core/encoding.js';
+import { b64url, fromB64url, utf8, fromUtf8, pipeBytes } from '../core/encoding.js';
 import { isSessionDescription } from './peer.js';
 
 const PREFIX = 'p2ps1.';
 const MAX_CODE_LENGTH = 32 * 1024;
 const MAX_DECODED_BYTES = 64 * 1024;
-
-async function pipeBytes(bytes, transform, maxBytes = Infinity) {
-  const reader = new Blob([bytes]).stream().pipeThrough(transform).getReader();
-  const chunks = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.length;
-    if (total > maxBytes) {
-      await reader.cancel();
-      throw new Error('invite code too large');
-    }
-    chunks.push(value);
-  }
-  return concatBytes(...chunks);
-}
 
 /** Encode a session description ({ type, sdp }) as an invite code. */
 export async function encodeSignal(description) {
@@ -47,7 +30,9 @@ export async function decodeSignal(code, expectedType) {
     const bytes = fromB64url(compact.slice(PREFIX.length));
     parsed = JSON.parse(fromUtf8(await pipeBytes(bytes, new DecompressionStream('deflate-raw'), MAX_DECODED_BYTES)));
   } catch (err) {
-    if (err.message === 'invite code too large') throw err;
+    // pipeBytes refuses a payload that expands past the cap; everything else
+    // here is a code that simply doesn't decode.
+    if (err instanceof RangeError) throw new Error('invite code too large');
     throw new Error('damaged invite code');
   }
   const description = { type: parsed?.t, sdp: parsed?.s };

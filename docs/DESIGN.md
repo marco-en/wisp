@@ -1,6 +1,6 @@
 # Wisp — Design
 
-Status: draft · Last updated: 2026-12-08
+Status: draft · Last updated: 2026-12-09
 
 A serverless social network that runs entirely in the browser. Peers connect over
 WebRTC, store data in IndexedDB, and sign (and where needed, encrypt) everything
@@ -543,6 +543,213 @@ themselves — the box under a thread, the reply dialog on a feed card (and the 
 clears), the rewisp menu passing a post on and taking it back, and Quote writing a post
 that carries another.
 
+### 4.4 Links to a wisp
+
+*Built, in the fragment form below ([src/core/seed.js](../src/core/seed.js),
+[src/ui/lib/share.js](../src/ui/lib/share.js), [src/ui/state/seeds.js](../src/ui/state/seeds.js),
+`Share.jsx`), with the parameters marked* as built *where they differ from or refine the
+plan. **Not** built, and deliberately: the move to path routing and an indexable seed,
+which is the open decision at the end of this document, the author's publish-to-web
+export, and a QR code.*
+
+A post already has an address: `#/p/<author>/<id>`, the thread page of §4.3. Opening one
+joins the author's room and puts their log in every `hello` while the page is up
+(`ThreadPage`, `Rooms#view`, `Rooms#show`), so a link pasted between two people who both
+run the app already resolved before any of this, and `MissingPost` already turned "I don't
+hold this" into a live search. What was missing was an affordance to *get* the link, and
+anything to look at while the log arrives.
+
+**Building the link.** It is `location.origin + location.pathname` plus the hash, with the
+query string **dropped**: the obvious anchor href inherits whatever the current tab was
+opened with, so a link copied from a test tab would carry `?profile=` or `?trackers=` and
+drop its recipient into a separate database with pinned trackers (§9, §5.1). The fragment
+is not sent to the host, so under hash routing the host never learns which post was
+shared — which the rest of this section turns out to depend on.
+
+**What a recipient gets from a plain link.**
+
+| Who opens it | What they see |
+|--------------|---------------|
+| Holds the post | The thread, at once |
+| Runs the app, doesn't hold the post | The §4.3 placeholder with its searching dot; the post appears if the log arrives |
+| A browser that has never run Wisp | An identity is created silently (`bootstrap`), so nothing gates the page — but it stays a placeholder until the author's **whole log, from seq 1,** has arrived |
+| Nobody online holds the log | A placeholder, for good |
+
+The last two rows are what the seed is for, and the third is structural: the store needs
+`seq` contiguous (§4), so a lone post is rejected as a `gap`. No amount of work on the
+link can make one post appear on its own — which is why the seed is shown rather than
+stored.
+
+**The seed.** Because every message is self-authenticating (§1), the link can carry the
+message itself, and the reader can prove it genuine while holding nothing at all:
+
+```
+<origin><path>#/p/<author>/<id>?s=<base64url(deflate-raw(JSON { m: post, p?: profile }))>
+```
+
+The encoding is the one invite codes already use, `deflate-raw` then base64url, sharing
+their bounded-decompress helper (`pipeBytes`, [src/core/encoding.js](../src/core/encoding.js))
+so a hostile link cannot expand into memory. On arrival: decompress under a byte cap,
+`verifyMessage(m)`, then require that the id it returns equals the `<id>` **in the path**.
+That last check binds the payload to the address it travels under, so an edited seed is
+dropped rather than shown — belt and braces behind the signature. Nothing is reported to
+the reader when a seed fails: the page falls back to the placeholder it would have shown
+anyway.
+
+`m` must be a `post`, which is what keeps a `dm` from ever travelling in a link and what
+makes the thread page the only thing a seed can stand in for. `p` is the author's profile,
+so the card shows a name rather than a short id, and it is kept **only when the same log
+signed both**: a profile counts in the root log (§3.2), so nothing in a link can prove
+that a device log's post belongs to the identity a seeded profile names, and guessing
+would let a link put someone else's name above a post. A post from a linked device
+therefore travels without one, which is exactly what its own log holds.
+
+*As built*, the author in the path is checked too, when the caller passes one: the thread
+page knows both halves of its own address, so a seed has to agree with the log the link
+names as well as with the message id.
+
+**Why it cannot be stored, and where it goes instead.** A seeded message is a message
+outside its chain, which is exactly what §4 forbids: `ingest` answers `gap` and changes
+nothing. So the seed goes in a **side store** (`SeedStore`) — a small, bounded, least
+recently used cache of link-carried messages that only the thread page and `QuoteCard`
+consult, through `useEntry`, and only when the store itself doesn't hold the id. It must
+stay invisible everywhere else: not in `clock()`, not in `hello.have`, not in reply,
+rewisp or like counts, not in any feed. Nothing can gossip it by accident, since there is
+no path that forwards what the store rejected, but it is an invariant to state rather than
+an accident to rely on, and `test/seed.test.js` asserts each of those absences. The real
+log keeps arriving in the background, and the page swaps to the stored entry the moment it
+lands.
+
+*As built*: it holds 32 messages, lives **in memory** for the page's lifetime, and is
+created by `bootstrap` beside the store. Nothing is persisted — a reload reads the link
+again — so a stranger's post never reaches IndexedDB. Recency follows what someone opened
+rather than how often React repainted: rendering reads through `peek`, and the thread page
+counts the use when it opens.
+
+**What a seed is worth beyond links.** It needs no peers, no trackers and no network: a
+seeded link renders when the whole network is dark. That fixes the fourth row of the
+table above, which nothing else in this design does — a seeded link is a permanent,
+verifiable, serverless copy of one wisp. Images render too, from the inline `thumb` of
+§4.1, with no blob transfer: a blurred placeholder at the right aspect ratio and the
+right reserved size, since the post declares both.
+
+The display version does **not** follow while the post is only a seed, and that falls out
+of §7.2 rather than needing a rule of its own: `Media#want` serves only hashes its image
+index found in a **stored** post (`if (!ref) return`), and a seeded post is not stored. So
+a link can never make a device fetch bytes on a stranger's say-so, and the full image
+appears when the log does. That also answers, in the safe direction, the one question this
+section would otherwise have had to decide.
+
+**Replying from a seed works.** A `reply` ref needs ids, not held messages (§4.3), and the
+seeded post's own body carries its `reply.root`, so `views.replyRefsTo` computes the
+honest root from the seed alone — which is what §4.3 already prescribes for a chain this
+device cannot see the top of.
+
+**Sizes**, measured (`test/seed.test.js`). A message's `author`, `prev` and `sig` are
+about 175 characters of incompressible base64, so the floor is around 320 characters of
+code whatever the post says; 200 characters of prose make it 434, and the longest
+possible wisp about 1,500. Seeding the author's `profile` message as well costs about 200
+more and is worth it, since the card then shows a name instead of a short id. A real
+thumbnail is base64 of compressed image bytes, so it is noise the seed has to carry
+whole: one image comes to about 1.8 KB and two to about 3 KB, while four run past any
+length a chat client will leave alone. So the seed is written only while the code fits a
+cap — 4,000 characters by default, which takes one or two images — and above it the plain
+link is offered instead. A QR code would want to stay under about 800, so it is offered
+for text wisps only *(not built: no QR encoder is bundled, and invite codes don't have
+one either, §5)*.
+
+**Only verifiable seeds.** The whole value is that the reader checks the signature. A link
+carrying unsigned "preview text" would let anyone put words in someone's mouth on a page
+that looks like Wisp, so there is no such form: either the seed verifies against the id in
+the path, or the page falls back to the placeholder.
+
+**Two commands, not one.** "Copy link" and "Copy link with the wisp in it" are different
+decisions and are offered as such. A plain link tells every service it passes through an
+author id and a message id; a seeded one tells them the content. For a public post that is
+the point, but it is the sharer's choice to make. A `dm` is never seedable.
+
+*As built*: a share button on every post card opens a menu with those two items, the
+seeded one carrying a second line about what it trades, and shown only while the post fits
+a link. Where the browser has a share sheet it is offered first, with the plain link, since
+that is the one someone means when they tap Share. A post that came from a link is marked
+`.post.seeded` and carries a line saying so: its signature has been checked, so its text
+and author are not in question, but the thread around it may be missing and the author may
+have published since.
+
+**Search engines, and why the fragment is where the seed lives — or isn't.** Crawlers
+ignore fragments: since the `#!` scheme was retired, `…/#/p/<a>/<id>` is crawled as the
+app's own URL, so under hash routing every wisp collapses into one indexable page. But
+dropping the `#` alone buys nothing, because **Googlebot fetches over plain HTTP and
+supports neither WebSockets nor WebRTC**: during a crawl the app can reach no tracker and
+no peer, so a path-routed Wisp would index its own spinner. The crawler has to be handed
+the post in the HTTP response, which means the seed has to move out of the fragment and
+into the query string, behind a host that rewrites unknown paths to `index.html`. Then the
+page is self-contained, and a JS-set `<title>`, `<meta name="description">` and
+`<link rel="canonical">` to the seedless form are enough, since Google renders JavaScript.
+
+That is a real trade, not a free win:
+
+- **The host sees the content.** In the fragment, the seed never leaves the browser, and
+  the host never learns which post was shared. In the query string, its access logs and
+  any CDN in front of it see the text of every shared wisp, for every reader and not only
+  for crawlers. §1 is about not depending on infrastructure we operate, not about hiding
+  public posts, so this is compatible — but it is a choice, not a consequence. It is also
+  the reason the built form keeps the seed in the fragment: of the two, only that one can
+  be undone later.
+- **Hosting.** GitHub Pages has no rewrite rules, and its `404.html` trick answers with
+  HTTP 404, which is not indexed. Path routing therefore means moving to a static host
+  that rewrites. A redirect rule is still static hosting, so §1 holds.
+- **Preview cards stay impossible.** Slack, WhatsApp and the rest run no JavaScript at
+  all — they are not Googlebot — so no routing change and no seed produces an unfurl card
+  for a wisp. *As built*, `index.html` carries static, generic Open Graph tags, so the card
+  describes Wisp rather than being blank, and no `og:url`, so none of them contradicts the
+  fragment the link carries. That is the end of it.
+
+**The consent asymmetry.** Under hash routing a wisp cannot be indexed. With seeded path
+links, the **sharer** decides whether someone else's post enters a search engine; the
+author never agreed and cannot object. Nothing can prevent it: anyone holding the post can
+mint the seed, and a `noindex` field in the body would cost two releases (§4), be advisory
+only, and be trivial to strip. The defensible reading is that a public post is public and
+the seed only makes quoting it convenient and *verifiable* — but it is written here as a
+known consequence rather than discovered later.
+
+**Publishing a wisp on purpose** is the author-consented answer to the same wish, and the
+only one that gets preview cards: an export that writes one small static HTML file —
+the post as markup, real Open Graph tags, a real `<img>` for the display version, the
+signed message inline, and a link into the app — for the author to put on a host of their
+own. It does nothing for ordinary share links; it solves discoverability and previews
+properly, which the fragment was never going to.
+
+**Rollout.** No message format changes and nothing new is ever written to a log, so the
+two-release discipline of §4 does not apply: a client that knows nothing of seeds reads a
+seeded link as the plain `#/p/<author>/<id>` it already handles and ignores the parameter.
+Only the move to path routing is a one-way door, because the links already shared would
+be fragment-shaped.
+
+**Tests.** `test/seed.test.js`: a seed encoded and decoded, with and without the profile;
+one refused for a bad signature, for an id that doesn't match the path, for the wrong log
+in the path, for a message that isn't a post (so never a `dm`), for a damaged or empty
+code, and for a payload that expands past the cap; a borrowed profile dropped while the
+post stands; the cap declining to write a code for the longest wisps and for four images;
+the side store bounded, with reading counting as a use; a seeded post absent from
+`clock()`, from the store, and from every name, count and feed `views` derives; and the
+refs a reply written from a seeded post carries, including the claimed root it passes on.
+`test/share.test.js`: the link built from the app's own address with the query string
+dropped, so no `?profile=` or `?trackers=` travels; both links offered, the seeded one
+decoding back to the post; the seed inside the fragment and the query string empty; only
+the plain link for a post past the cap; and sharing surviving a browser with no share
+sheet. End to end, on the built app (`test/e2e/app-scenario.js`): the share menu offering
+both items; then, in a browser with no identity and a post **no peer has ever held** —
+written in the test rather than published — the plain link showing the placeholder, a
+properly signed decoy under the wrong id refused, a damaged seed refused, and the real
+seed rendering the wisp with its author's name and the blurred placeholder from its inline
+thumbnail, marked `.post.seeded` with the `.seeded-note` beside it, while staying out of
+that browser's feeds and listings.
+
+*Not covered by a test*: the page swapping to the stored entry once the log arrives. It
+falls out of `useEntry` preferring the store, and the seed tests pin the preference, but
+no test watches the swap happen.
+
 ## 5. Discovery and signaling
 
 All signaling sources sit behind one **Discovery** interface:
@@ -768,6 +975,9 @@ English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped 
 | Thread hijacking: a reply claiming a popular post as its root | Grouping prefers the root of the parent once the parent is held, which moves the reply to its real thread (§4.3) |
 | A ref to a message nobody ever wrote | Indistinguishable from one not yet arrived; the placeholder says so and the search is given up, so a forged ref costs one lookup, not a growing queue |
 | Joining a pairing room | Frames are encrypted and authenticated with a key derived from the 100-bit one-time code; without the code nothing can be read or sent (§3.2) |
+| A link carrying forged content | A seed is verified like any message, and `messageId` must equal the id in the path, so a link can only carry what its author signed. There is no unsigned form (§4.4) |
+| A link used to push content at someone | A seed is shown only on the page the person opened: never stored, never forwarded, never counted, with the block list applied and the sensitive blur intact before anything renders (§4.4) |
+| The host, or a CDN, reading shared posts | In the fragment the seed never leaves the browser. In the query string — the only indexable form — it does, for every reader; that is why the two share commands are separate (§4.4) |
 
 **Known limits**
 - Deletes are best effort.
@@ -779,6 +989,8 @@ English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped 
 - No forward secrecy for DMs (Double Ratchet later).
 - IPs are visible to peers by default (inherent to WebRTC). Relay-only mode hides them (§5), but needs a relay of one's own, and the trackers still see the IP and which rooms it joins.
 - WebRTC gathers candidates on every local interface, so a peer can learn the real IP of someone behind a VPN. Relay-only mode is the fix.
+- A shared wisp never gets a preview card in a chat app: those scrapers run no JavaScript, and no server holds the post (§4.4).
+- Whether a wisp can be found by a search engine is the sharer's decision, not the author's (§4.4).
 
 ## 12. Kademlia: decision
 
@@ -816,7 +1028,10 @@ Milestones:
 8. Multi-device: device logs, pairing by code, removal (done, §3.2).
 9. Threads: replies, rewisps and quote rewisps (§4.3). Release 1 (accept, store, replicate, show) done; release 2 (the buttons that write them) done. Nesting, thread rooms and the `threads` frame come with social-distance replication.
 10. Interface languages: English, French, Italian, Spanish, Chinese, Japanese and Arabic, with right-to-left mirroring and a switcher that remembers the choice (done, §10).
-11. Later: notifications ("replies to you"), groups, PWA/offline.
+11. Links to wisps (§4.4): the share affordance and seeded links that render with no network
+    at all, done. Path routing and an indexable seed are the open decision below; the
+    publish-to-web export and a QR code are not built.
+12. Later: notifications ("replies to you"), groups, PWA/offline.
 
 ## 14. Open decisions
 
@@ -825,3 +1040,4 @@ Milestones:
 - **Defaults for privacy**: per-author rooms on by default (recommended), or opt-in.
 - **Replies in the home feed** (§4.3): the plan keeps out replies to people you don't follow (half a conversation). Mastodon shows them all, Twitter hides them; worth revisiting once there is enough traffic to judge.
 - **Thread rooms** (§4.3): whether they ship with social-distance replication or earlier, and whether they follow the author-rooms switch or get one of their own.
+- **Whether wisps should be findable** (§4.4): hash routing keeps the seed out of the host's logs and keeps every wisp out of search; path routing with the seed in the query string is the only arrangement a search engine can index, and costs the move off GitHub Pages to a host that rewrites. The two are not a middle ground — they are a decision about what kind of network this is, sharpened by the author never having agreed to either. Whether the author's own publish-to-web export ships alongside is a separate question.

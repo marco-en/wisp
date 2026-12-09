@@ -17,6 +17,7 @@ import { useViews } from '../state/views.jsx';
 import { useNow } from '../state/useEmitter.js';
 import { useNetworkState } from '../state/network.js';
 import { useWantAuthor } from '../state/refs.jsx';
+import { useEntry, useName } from '../state/seeds.js';
 import { useI18n, useT } from '../i18n/index.jsx';
 import { StatusDot } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
@@ -55,7 +56,7 @@ export function RewispLine({ persons }) {
 export function ReplyLine({ to }) {
   const t = useT();
   const views = useViews();
-  const name = views.nameOf(to.author);
+  const name = useName(to.author);
   return (
     <Typography variant="body2" color="text.secondary" className="reply-line" sx={{ mt: 0.25 }}>
       {t('thread.replyingTo')}
@@ -71,22 +72,27 @@ export function ReplyLine({ to }) {
  * composer is about to answer or quote. A placeholder until it arrives, and
  * never its own quote: one level only, so a chain of quotes can't make one
  * card fetch a tree of posts.
+ *
+ * A post a link carried (§4.4) stands in here too, when this device doesn't
+ * hold it: `useEntry` prefers the stored one and falls back to the seed.
  */
 export function QuoteCard({ quote, className = 'quote' }) {
   const { fmt } = useI18n();
   const views = useViews();
   const now = useNow();
-  const post = views.entryOf(quote.id);
+  const held = useEntry(quote.id);
+  const post = held?.msg.type === 'post' ? held : null;
+  // Both hooks run whether or not the post is here: `author` is null until it is.
+  const author = post ? views.authorOf(post) : null;
+  const name = useName(author);
   const frame = { mt: 1, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 2 };
-  if (!post || post.msg.type !== 'post') {
+  if (!post) {
     return (
       <Box className={`${className} missing`} sx={frame}>
         <MissingPost target={quote} />
       </Box>
     );
   }
-  const author = views.authorOf(post);
-  const name = views.nameOf(author);
   const { body } = post.msg;
   return (
     <Box className={className} sx={frame}>
@@ -124,6 +130,25 @@ export function QuoteCard({ quote, className = 'quote' }) {
       )}
       {body.images && <PostImages images={body.images} sensitive={body.sensitive === true} />}
     </Box>
+  );
+}
+
+/**
+ * Said under a post that came from the link rather than from the network
+ * (DESIGN.md §4.4). Its signature has been checked, so the text and the author
+ * are not in question; what this device cannot see is the thread around it, or
+ * whether the author has published anything since.
+ */
+export function SeededNote() {
+  const t = useT();
+  const { searching } = useNetworkState();
+  return (
+    <Stack direction="row" spacing={1} className="seeded-note" sx={{ alignItems: 'center', px: 1.5 }}>
+      {searching && <StatusDot state="connecting" />}
+      <Typography variant="body2" color="text.secondary">
+        {t('thread.fromLink')}
+      </Typography>
+    </Stack>
   );
 }
 

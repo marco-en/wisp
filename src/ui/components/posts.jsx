@@ -28,8 +28,10 @@ import { useMe } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useNow } from '../state/useEmitter.js';
+import { useName } from '../state/seeds.js';
 import { useI18n, useT } from '../i18n/index.jsx';
 import { splitLinks } from '../lib/format.js';
+import { ShareButton } from './Share.jsx';
 import { EmptyState } from './common.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
 import { PostImages } from './PostImages.jsx';
@@ -39,20 +41,20 @@ import { MissingPost, QuoteCard, ReplyLine, RewispLine, postPath, refOf } from '
 
 const PAGE_SIZE = 50;
 
-export function PostCard({ entry, rewispedBy = [], highlight = false }) {
+export function PostCard({ entry, rewispedBy = [], highlight = false, seeded = false }) {
   const { fmt } = useI18n();
   const views = useViews();
   const now = useNow();
   const { ts, body } = entry.msg;
   const author = views.authorOf(entry); // the person, whichever device posted it
-  const name = views.nameOf(author);
+  const name = useName(author); // from a seeded profile too, when a link carried one
   const reply = replyOf(entry.msg);
   const quote = quoteOf(entry.msg);
 
   return (
     <Card
       component="article"
-      className={`card post${highlight ? ' current' : ''}`}
+      className={`card post${highlight ? ' current' : ''}${seeded ? ' seeded' : ''}`}
       data-id={entry.id}
       sx={highlight ? { borderColor: 'primary.main' } : undefined}
     >
@@ -168,6 +170,7 @@ function PostActions({ entry, author }) {
       >
         <span className="like-count">{fmt.number(likers.size)}</span>
       </Button>
+      <ShareButton entry={entry} />
       <FollowIfNot author={author} size="small" />
       {replying && <ComposerDialog replyTo={entry} onClose={() => setReplying(false)} />}
       {quoting && <ComposerDialog quote={entry} onClose={() => setQuoting(false)} />}

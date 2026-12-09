@@ -159,6 +159,15 @@ export const messages = {
   'thread.rewispedByMany': { other: '{first} 和另外 {count} 人转发了' },
   'thread.missingLooking': '正在寻找这条消息。只要有拥有它的人在线，它就会出现在这里。',
   'thread.missingNotYet': '这条消息还没有到达本设备。',
+  'thread.fromLink': '这条 wisp 随链接一起送到，签名已通过验证。正在寻找该主题的其余内容。',
+
+  'share.action': '分享这条 wisp',
+  'share.title': '一条 wisp',
+  'share.share': '分享…',
+  'share.copyLink': '复制链接',
+  'share.copySeeded': '复制含这条 wisp 的链接',
+  'share.copySeededHint': '即使无人在线也能打开，但会把内容显示给处理该链接的各方',
+  'share.copied': '链接已复制。',
 
   'images.image': '图片',
   'images.imageOf': '第 {n} 张图片，共 {count} 张',

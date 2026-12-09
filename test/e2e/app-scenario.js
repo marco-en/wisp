@@ -8,6 +8,11 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createIdentity } from '../../src/core/identity.js';
+import { hashB64url } from '../../src/core/crypto.js';
+import { utf8 } from '../../src/core/encoding.js';
+import { Store } from '../../src/core/store.js';
+import { MemoryBackend } from '../../src/core/memory-backend.js';
+import { encodeSeed } from '../../src/core/seed.js';
 import { LANGUAGES } from '../../src/ui/i18n/languages.js';
 import { messages as ar } from '../../src/ui/i18n/messages/ar.js';
 
@@ -66,7 +71,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   const appUrl = (profile) =>
     `${base}/?profile=${profile}&lang=en&trackers=${encodeURIComponent(trackerUrl)}`;
 
-  let alice, alice2, alicePhone, bob, carol, aliceId;
+  let alice, alice2, alicePhone, bob, carol, daveUi, aliceId;
   try {
     await step('alice creates a profile and posts', async () => {
       alice = ui(await chrome.openPage(appUrl('alice')));
@@ -859,6 +864,95 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alicePhone.page.close();
     });
 
+    await step('the share menu offers a plain link and one with the wisp in it', async () => {
+      await bob.page.bringToFront();
+      await bob.go('#/everyone');
+      await bob.page.waitFor(bob.postExpr('Hello from Alice! 👋', `?.querySelector('.share')`), { message: 'the share button' });
+      await bob.page.evaluate(bob.postExpr('Hello from Alice! 👋', `.querySelector('.share').click()`));
+      await bob.page.waitFor(`document.querySelector('.share-menu .do-copy-link')?.textContent === 'Copy link'`, { message: 'the share menu' });
+      // A text wisp fits a link, so the seeded item is offered beside it.
+      await bob.page.waitFor(`document.querySelector('.share-menu .do-copy-seeded')?.textContent.includes('Copy link with the wisp in it')`, {
+        message: 'the seeded item',
+      });
+      await shot(bob.page, '09a-share-menu');
+      await bob.click('.share-menu .do-copy-link');
+      await bob.page.waitFor(`!document.querySelector('.share-menu .do-copy-link')`, { message: 'the menu closes' });
+    });
+
+    await step('a seeded link opens a wisp nobody on the network has', async () => {
+      // Written here, in Node, and never given to any peer: the only way this
+      // post can appear in a browser is the link itself (DESIGN.md §4.4).
+      const stranger = await createIdentity();
+      const strangerStore = new Store(new MemoryBackend());
+      await strangerStore.open();
+      const profile = await strangerStore.publish(stranger, 'profile', { name: 'Zoe', enc: stranger.encryptionPublicKey });
+      const image = {
+        // A hash of bytes no peer holds: the display version can never arrive,
+        // which is the point — the blurred thumbnail below is inline in the post.
+        hash: await hashB64url(utf8('a picture only this link knows about')),
+        type: 'image/webp',
+        width: 1200,
+        height: 900,
+        bytes: 123456,
+        // A real 1x1 WebP, base64url as the format requires (DESIGN.md §4.1).
+        thumb: 'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ__73v_-BiOh_AAA',
+        alt: 'A picture nobody can fetch',
+      };
+      const carried = await strangerStore.publish(stranger, 'post', { text: 'Carried by the link itself', images: [image] });
+      const decoy = await strangerStore.publish(stranger, 'post', { text: 'Not the post the link names' });
+
+      const seed = await encodeSeed(carried, profile);
+      assert.ok(seed, 'the post fits a link');
+      const decoySeed = await encodeSeed(decoy, profile);
+      const link = (code) => `#/p/${carried.msg.author}/${carried.id}${code ? `?s=${code}` : ''}`;
+
+      // A fresh browser profile: no identity, nothing stored, nobody who has this post.
+      const dave = ui(await chrome.openPage(appUrl('dave')));
+      if (screenshotDir) await dave.page.setColorScheme('light');
+      daveUi = dave;
+
+      // 1. Without the seed there is nothing to show, and the page says so.
+      await dave.go(link(null));
+      await dave.page.waitFor(`document.querySelector('.post.missing .missing-post')`, { message: 'the placeholder, with no seed' });
+      assert.equal(await dave.text('.post .post-text'), null, 'no post text without a seed');
+
+      // 2. A properly signed post that is not the one the path names is refused:
+      //    the id in the path is what binds a seed to its address.
+      await dave.go(link(decoySeed));
+      await dave.page.waitFor(`document.querySelector('.post.missing .missing-post')`, { message: 'a seed under the wrong id is dropped' });
+      assert.equal(await dave.text('.post .post-text'), null, 'the decoy is not shown');
+
+      // 3. A damaged seed is refused in the same silence.
+      await dave.go(link(`${seed.slice(0, 40)}${seed[40] === 'A' ? 'B' : 'A'}${seed.slice(41)}`));
+      await dave.page.waitFor(`document.querySelector('.post.missing .missing-post')`, { message: 'a damaged seed is dropped' });
+
+      // 4. The real seed: the wisp appears, marked as having come from the link.
+      await dave.go(link(seed));
+      await dave.page.waitFor(`document.querySelector('.post.seeded .post-text')?.textContent === 'Carried by the link itself'`, {
+        message: 'the seeded wisp',
+      });
+      await dave.page.waitFor(`document.querySelector('.seeded-note')`, { message: 'the note saying it came with the link' });
+      // The profile travelled with it, so the card shows a name, not a short id.
+      assert.equal(await dave.text('.post.seeded .author'), 'Zoe');
+      // The thumbnail is inline in the post, so the image renders with no blob transfer.
+      await dave.page.waitFor(`document.querySelector('.post.seeded .post-images .post-image img')?.src.startsWith('data:image/webp')`, {
+        message: 'the blurred placeholder from the inline thumb',
+      });
+      await shot(dave.page, '09b-seeded-link');
+
+      // It is shown, and that is all: nothing of it reached the store, so the
+      // person's own feed and profile are untouched by a stranger's link.
+      await dave.go('#/home');
+      await dave.page.waitFor(`document.querySelector('.welcome')`, { message: 'still no identity of their own' });
+      assert.equal(await dave.text('.post .post-text'), null, 'the seeded wisp is in no feed');
+      await dave.go('#/everyone');
+      await new Promise((r) => setTimeout(r, 200));
+      const inEveryone = await dave.page.evaluate(
+        `[...document.querySelectorAll('.post-text')].some((el) => el.textContent === 'Carried by the link itself')`,
+      );
+      assert.equal(inEveryone, false, 'and in no listing');
+    });
+
     await step('closing a tab disconnects its peers at once', async () => {
       const aliceAtBob = connectedDirectly('Alice');
       await bob.go('#/network');
@@ -869,7 +963,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   } catch {
     // the failing step is already recorded
   }
-  const errors = [alice, alice2, alicePhone, bob].flatMap((u) => u?.page.errors ?? []).concat(carol?.errors ?? []);
+  const errors = [alice, alice2, alicePhone, bob, daveUi].flatMap((u) => u?.page.errors ?? []).concat(carol?.errors ?? []);
   if (errors.length) results.push({ name: 'no page errors', ok: false, error: errors.join('\n') });
   return results;
 }

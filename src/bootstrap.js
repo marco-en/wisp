@@ -12,6 +12,7 @@ import { IdbBackend } from './core/idb-backend.js';
 import { loadOrCreateIdentity } from './core/identity.js';
 import { Store } from './core/store.js';
 import { BlobStore } from './core/blobs.js';
+import { SeedStore } from './core/seed.js';
 import { createBackupService } from './core/backup.js';
 import { Swarm } from './net/swarm.js';
 import { Network } from './net/network.js';
@@ -82,7 +83,7 @@ function isMetered() {
 }
 
 /**
- * @returns {Promise<{ store, blobs, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
+ * @returns {Promise<{ store, blobs, seeds, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
  */
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
@@ -112,6 +113,10 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   const saveSettings = (value) => backend.setMeta('settings', { ...value });
 
   const blobs = await new BlobStore(backend).open();
+  // Messages that arrived in a link rather than from a peer (DESIGN.md §4.4).
+  // Deliberately in memory and nowhere near `store`: a seeded message is
+  // outside its log, so it must not reach the clock, a peer, or IndexedDB.
+  const seeds = new SeedStore();
   const backups = await createBackupService({ backend, store, blobs, identity });
   const fixedTrackers = trackersFrom(params.get('trackers'));
   const trackerBook = fixedTrackers ? null : await new TrackerBook({ backend }).load();
@@ -151,5 +156,5 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // A page restored from the back/forward cache has nothing running: start over.
   window.addEventListener('pageshow', (event) => event.persisted && location.reload());
 
-  return { store, blobs, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
+  return { store, blobs, seeds, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
 }

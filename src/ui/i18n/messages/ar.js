@@ -219,6 +219,15 @@ export const messages = {
   },
   'thread.missingLooking': 'نبحث عن هذا المنشور. سيظهر هنا حين يتصل أحد ممّن لديهم نسخة منه.',
   'thread.missingNotYet': 'لم يصل هذا المنشور إلى هذا الجهاز بعد.',
+  'thread.fromLink': 'وصل هذا الـwisp مع الرابط، وتوقيعه سليم. يجري البحث عن بقية المحادثة.',
+
+  'share.action': 'مشاركة هذا الـwisp',
+  'share.title': 'wisp',
+  'share.share': 'مشاركة…',
+  'share.copyLink': 'نسخ الرابط',
+  'share.copySeeded': 'نسخ الرابط مع الـwisp داخله',
+  'share.copySeededHint': 'يُفتح حتى لو لم يكن أحد متصلًا، لكنه يكشف النص لكل خدمة تمر بالرابط',
+  'share.copied': 'تم نسخ الرابط.',
 
   'images.image': 'صورة',
   'images.imageOf': 'الصورة {n} من {count}',

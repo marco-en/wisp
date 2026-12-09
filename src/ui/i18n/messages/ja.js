@@ -163,6 +163,15 @@ export const messages = {
   'thread.rewispedByMany': { other: '{first} ほか {count} 人がリウィスプしました' },
   'thread.missingLooking': 'この投稿を探しています。持っている人がオンラインになれば、ここに出ます。',
   'thread.missingNotYet': 'この投稿はまだこの端末に届いていません。',
+  'thread.fromLink': 'この wisp はリンクと一緒に届いたもので、署名は検証済みです。スレッドの残りを探しています。',
+
+  'share.action': 'この wisp を共有',
+  'share.title': 'wisp',
+  'share.share': '共有…',
+  'share.copyLink': 'リンクをコピー',
+  'share.copySeeded': 'wisp を含むリンクをコピー',
+  'share.copySeededHint': '誰もオンラインでなくても開けますが、リンクを扱う相手に本文が見えます',
+  'share.copied': 'リンクをコピーしました。',
 
   'images.image': '画像',
   'images.imageOf': '{count} 枚中 {n} 枚目の画像',

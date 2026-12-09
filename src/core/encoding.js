@@ -40,6 +40,33 @@ export function concatBytes(...parts) {
   return out;
 }
 
+/**
+ * Run `bytes` through a compression stream, refusing to collect more than
+ * `maxBytes` of output. The cap is what makes decompressing something a
+ * stranger sent safe: a few hundred bytes of deflate can expand without
+ * bound, and the limit is checked per chunk rather than at the end, so a
+ * hostile payload is abandoned instead of buffered.
+ *
+ * Used by invite codes (src/net/manual-signaling.js) and by the seeds that
+ * links carry (src/core/seed.js).
+ */
+export async function pipeBytes(bytes, transform, maxBytes = Infinity) {
+  const reader = new Blob([bytes]).stream().pipeThrough(transform).getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw new RangeError('too large');
+    }
+    chunks.push(value);
+  }
+  return concatBytes(...chunks);
+}
+
 export const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
 
 const ALPHANUMERIC = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';

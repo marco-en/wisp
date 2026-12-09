@@ -79,6 +79,7 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password and shared-secret encryption, key export/import |
 | [src/core/feed.js](src/core/feed.js) | Message format, per-type body schemas, `createMessage`, `verifyMessage` |
 | [src/core/refs.js](src/core/refs.js) | What a message points at: a reply's parent and root, a quoted post, a rewisp target |
+| [src/core/seed.js](src/core/seed.js) | Links that carry a wisp: encoding a signed post into a URL, proving it is the one the link names, and the side store it lives in |
 | [src/core/identity.js](src/core/identity.js) | Keypairs, load-or-create from a backend; on a linked device, the root id it belongs to |
 | [src/core/devices.js](src/core/devices.js) | Which logs belong to which person: `device` links in root logs, removal, `rootOf`, `logsOf` |
 | [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own logs (devices included) and own images; open, check, restore |
@@ -104,8 +105,8 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/ui/i18n/](src/ui/i18n/) | The interface's language: which one to show and remembering it, the message catalogues (one lazy chunk per language), plurals and placeholders, dates and sizes, error codes from `core`/`net` |
 | [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
-| [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
-| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), profile form, devices and linking, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
+| [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEntry`/`useName`/`useSeedFromLink` (a wisp that came in a link), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like/share buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), sharing a link to a wisp, profile form, devices and linking, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
 | [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
 
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an

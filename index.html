@@ -7,6 +7,19 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
     <title>Wisp</title>
+    <!--
+      Generic, and generic on purpose (docs/DESIGN.md §4.4). A link to a wisp
+      can never preview the wisp: chat apps run no JavaScript, and no server
+      holds the post. These tags only keep the card from being blank. No
+      og:url, so one of these tags never contradicts the fragment the link
+      carries.
+    -->
+    <meta name="description" content="A social network with no servers: it runs in your browser and talks straight to other people's." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Wisp" />
+    <meta property="og:title" content="Wisp" />
+    <meta property="og:description" content="A social network with no servers: it runs in your browser and talks straight to other people's." />
+    <meta name="twitter:card" content="summary" />
     <link rel="icon" href="data:," />
     <!--
       Inline so the placeholder works even when nothing else can load (file://).
