@@ -143,19 +143,32 @@ test('someone in the pairing room without the code gets nowhere', async () => {
   const { topic } = await pairingSecrets(linking.code);
 
   // An intruder sits in the room first (it saw the room on a tracker, not the code).
+  // It listens before it speaks, which is the only way round a race of its own
+  // making: a device hangs up on the first frame it cannot decrypt, so an intruder
+  // that sends junk the moment it connects can silence the offer before it is sent
+  // and end up reading nothing — which would leave the check below with nothing to
+  // check. Answering the offer with junk tests the same rejection either way.
   const intruder = new FakeNetwork(hub);
   const seen = [];
   intruder.on('pairing', (conn) => {
-    conn.on('message', (data) => seen.push(data));
-    conn.send(JSON.stringify({ t: 'pair', iv: 'A'.repeat(16), ct: 'B'.repeat(40) }));
+    conn.on('message', (data) => {
+      seen.push(data);
+      conn.send(JSON.stringify({ t: 'pair', iv: 'A'.repeat(16), ct: 'B'.repeat(40) }));
+    });
   });
   intruder.joinPairing(topic);
 
-  const added = await laptop.devices.add(linking.code);
+  // Wait for the offer to reach the intruder while the pairing is still running,
+  // rather than sampling `seen` after it is over, by when both devices have left
+  // the room.
+  const adding = laptop.devices.add(linking.code);
+  adding.catch(() => {}); // the await below reports a failure; this only keeps the wait from tripping an unhandled rejection
+  await until(() => seen.length > 0, { timeout: 10_000, message: 'the offer reaching the intruder' });
+
+  const added = await adding;
   await linking.done;
   assert.equal(linkDevices(laptop.store).device(added.key).root, laptop.identity.id);
-  assert.ok(seen.length > 0, 'the intruder got frames');
-  assert.ok(seen.every((data) => !data.includes(laptop.identity.id) && !data.includes('Alice')), 'and could read none of them');
+  assert.ok(seen.every((data) => !data.includes(laptop.identity.id) && !data.includes('Alice')), 'the intruder could read none of them');
 });
 
 test('the main device can stop waiting; offline, it says how to fix it', async () => {
