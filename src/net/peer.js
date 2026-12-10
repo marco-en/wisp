@@ -2,14 +2,21 @@
 // createOffer/acceptOffer resolve once ICE gathering is complete (or times
 // out), so each side sends a single message.
 //
-// Two ordered, reliable data channels, each with its own send queue:
+// Three ordered, reliable data channels, each with its own send queue:
 //   gossip (id 0)  JSON frames of the replication protocol; the connection
 //                  lives and dies with it
 //   blobs  (id 1)  image transfers (DESIGN.md §7.2), kept apart so a large
 //                  download never delays gossip. Small chunks let the two
 //                  channels share the connection fairly.
+//   chat   (id 2)  conversation traffic (docs/MESSAGING.md §7): strand
+//                  replication inside a conversation's own room, encrypted
+//                  again under the room key, so it touches neither of the
+//                  other two. Nothing uses it yet; it is negotiated here so
+//                  that a peer running stage C finds it open rather than
+//                  waiting out a timeout (§18).
 //
-// Events: 'open' (peer), 'message' (string), 'blob-message' (string | ArrayBuffer), 'close' (peer)
+// Events: 'open' (peer), 'message' (string), 'blob-message' (string | ArrayBuffer),
+//         'chat-message' (string | ArrayBuffer), 'close' (peer)
 // States: 'connecting' -> 'open' -> 'closed'
 
 import { Emitter } from '../core/emitter.js';
@@ -109,6 +116,7 @@ export class Peer extends Emitter {
   #pc;
   #gossip;
   #blobs;
+  #chat;
   #state = 'connecting';
   #iceGatheringTimeout;
   #connectTimer;
@@ -146,6 +154,7 @@ export class Peer extends Emitter {
       this.emit('open', this);
       this.#drain(this.#gossip);
       this.#drain(this.#blobs);
+      this.#drain(this.#chat);
     };
     gossip.onmessage = (event) => this.emit('message', event.data);
     gossip.onclose = () => this.close();
@@ -162,6 +171,16 @@ export class Peer extends Emitter {
     blobs.onmessage = (event) => this.emit('blob-message', event.data);
     blobs.onbufferedamountlow = () => this.#drain(this.#blobs);
     this.#blobs = new Outbox(blobs);
+
+    // Also absent on a peer running an older version: a conversation that
+    // finds the channel closed falls back on the public log (§7).
+    const chat = this.#pc.createDataChannel('chat', { negotiated: true, id: 2, ordered: true });
+    chat.binaryType = 'arraybuffer';
+    chat.bufferedAmountLowThreshold = BUFFER_LOW;
+    chat.onopen = () => this.#drain(this.#chat);
+    chat.onmessage = (event) => this.emit('chat-message', event.data);
+    chat.onbufferedamountlow = () => this.#drain(this.#chat);
+    this.#chat = new Outbox(chat);
 
     this.#pc.onconnectionstatechange = () => {
       const state = this.#pc.connectionState;
@@ -229,9 +248,22 @@ export class Peer extends Emitter {
     return true;
   }
 
+  /** Queue a string or binary frame for the chat channel (docs/MESSAGING.md §7). */
+  sendChat(data) {
+    if (this.#state === 'closed') return false;
+    this.#chat.push(data);
+    this.#drain(this.#chat);
+    return true;
+  }
+
   /** Bytes waiting to go out on the blobs channel. */
   get blobBacklog() {
     return this.#blobs.backlog;
+  }
+
+  /** Bytes waiting to go out on the chat channel. */
+  get chatBacklog() {
+    return this.#chat.backlog;
   }
 
   close() {
@@ -241,9 +273,11 @@ export class Peer extends Emitter {
     clearTimeout(this.#disconnectTimer);
     this.#gossip.clear();
     this.#blobs.clear();
+    this.#chat.clear();
     try {
       this.#gossip.channel.close();
       this.#blobs.channel.close();
+      this.#chat.channel.close();
       this.#pc.close();
     } catch {
       // already closed
@@ -262,7 +296,7 @@ export class Peer extends Emitter {
       outbox.drain();
     } catch {
       if (outbox === this.#gossip) this.close();
-      else outbox.clear(); // a failed blobs channel only costs image transfers
+      else outbox.clear(); // a failed blobs or chat channel costs that traffic, not the connection
     }
   }
 }

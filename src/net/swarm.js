@@ -28,7 +28,7 @@
 //   want  { t, have }                  send what follows these seqs (gap repair)
 //   msgs  { t, msgs }                  signed messages, at most ~64 KB per frame
 //
-// A clock has one entry per log and so outgrows any frame (see chunkClock); a
+// A clock has one entry per log and so outgrows any frame (see clock.js); a
 // peer too old to know the `have` frame ignores them and reads the first chunk
 // alone, which costs duplicates rather than correctness. That is why this
 // needs no protocol bump: unknown fields and unknown frame types are both
@@ -50,52 +50,16 @@
 import { Emitter } from '../core/emitter.js';
 import { isAuthorId } from '../core/feed.js';
 import { randomId } from '../core/encoding.js';
+import { MAX_CLOCK_ENTRIES, chunkClock, parseClock } from './clock.js';
 
 export const PROTOCOL_VERSION = 1;
 
 const MAX_FRAME_CHARS = 512 * 1024;
 const MAX_BATCH_CHARS = 64 * 1024;
 const MAX_MSGS_PER_FRAME = 1000;
-const MAX_CLOCK_ENTRIES = 100_000;
-// A clock entry is ~49 characters and a clock holds one per log, so a clock
-// has no bound of its own: one chunk per frame is what keeps it sendable.
-// Chrome refuses a data-channel message over 256 KiB whatever the remote
-// advertises, and 64 KiB is the size every implementation accepts, so chunks
-// are kept under that with room to spare for the frame around them.
-const MAX_CLOCK_CHARS = 48 * 1024;
 const HELLO_TIMEOUT_MS = 15_000;
 const WANT_THROTTLE_MS = 5_000;
 const SESSION_RE = /^[A-Za-z0-9]{8,32}$/;
-
-/** Parse an untrusted clock into a Map(author -> seq), dropping bad entries. */
-function parseClock(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  const clock = new Map();
-  for (const [author, seq] of Object.entries(value)) {
-    if (clock.size >= MAX_CLOCK_ENTRIES) break;
-    if (isAuthorId(author) && Number.isSafeInteger(seq) && seq >= 0) clock.set(author, seq);
-  }
-  return clock;
-}
-
-/**
- * Split clock entries into objects that each fit in one frame, in the order
- * given. Always returns at least one chunk, so a hello always has a `have`.
- */
-function chunkClock(entries) {
-  const chunks = [{}];
-  let size = 0;
-  for (const [author, seq] of entries) {
-    const length = author.length + String(seq).length + 5; // "author":seq,
-    if (size > 0 && size + length > MAX_CLOCK_CHARS) {
-      chunks.push({});
-      size = 0;
-    }
-    chunks[chunks.length - 1][author] = seq;
-    size += length;
-  }
-  return chunks;
-}
 
 export class Swarm extends Emitter {
   #store;

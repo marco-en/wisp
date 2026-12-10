@@ -8,6 +8,7 @@ import { createIdentity } from '../../src/core/identity.js';
 import { MemoryBackend } from '../../src/core/memory-backend.js';
 import { Store } from '../../src/core/store.js';
 import { Peer } from '../../src/net/peer.js';
+import { haveFrames, parseStrandFrame } from '../../src/net/strand-frames.js';
 import { Swarm } from '../../src/net/swarm.js';
 import { Network } from '../../src/net/network.js';
 import { BlobStore } from '../../src/core/blobs.js';
@@ -87,6 +88,30 @@ test('Peer: the blobs channel carries binary frames beside gossip', async () => 
   assertEqual(Array.from(new Uint8Array(blobs[63]).subarray(0, 4)), [0, 1, 2, 3], 'content');
   assertEqual(blobs[64], '{"t":"bnone"}', 'strings stay strings');
   assertEqual(a.blobBacklog, 0, 'nothing left to send');
+  a.close();
+  b.close();
+});
+
+test('Peer: the chat channel carries conversation frames beside gossip and blobs', async () => {
+  const [a, b] = await connectPeers();
+  const chat = [];
+  const gossip = [];
+  const blobs = [];
+  b.on('chat-message', (m) => chat.push(m));
+  b.on('message', (m) => gossip.push(m));
+  b.on('blob-message', (m) => blobs.push(m));
+  // What stage C will put here is an encrypted frame, so binary; a string
+  // travels as a string, as on the blobs channel.
+  const frame = new Uint8Array(1024).map((_, i) => (i * 7) & 0xff);
+  a.sendChat(frame);
+  a.sendChat(JSON.stringify(haveFrames([['A'.repeat(43), 3]])[0]));
+  a.sendBlob('{"t":"bnone"}');
+  a.send('gossip still flows');
+  await until(() => chat.length === 2 && gossip.length === 1 && blobs.length === 1, { message: 'all three channels' });
+  assert(chat[0] instanceof ArrayBuffer, 'binary frames arrive as ArrayBuffer');
+  assertEqual(Array.from(new Uint8Array(chat[0]).subarray(0, 3)), [0, 7, 14], 'content');
+  assertEqual(parseStrandFrame(chat[1]).t, 'chave', 'a chave frame round-trips');
+  assertEqual(a.chatBacklog, 0, 'nothing left to send');
   a.close();
   b.close();
 });

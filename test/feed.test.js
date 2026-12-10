@@ -1,9 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { utf8, canonicalize } from '../src/core/encoding.js';
+import { utf8, fromUtf8, canonicalize } from '../src/core/encoding.js';
 import { seal, sign } from '../src/core/crypto.js';
 import { createIdentity } from '../src/core/identity.js';
-import { createMessage, verifyMessage, messageId, isValidBody, signDeviceClaim, MESSAGE_TYPES, LIMITS } from '../src/core/feed.js';
+import {
+  createMessage,
+  verifyMessage,
+  messageId,
+  isValidBody,
+  signDeviceClaim,
+  signPrekeyClaim,
+  prekeyClaim,
+  MESSAGE_TYPES,
+  LIMITS,
+} from '../src/core/feed.js';
 
 const alice = await createIdentity();
 const bob = await createIdentity();
@@ -103,6 +113,17 @@ test('body validators', async () => {
   const link = { key: bob.id, name: 'Phone', active: true, proof };
   const unlink = { key: bob.id, name: 'Phone', active: false, upTo: 3 };
 
+  // Stage B's two types (docs/MESSAGING.md §4.2, §5), accepted before
+  // anything writes them: a key entry is a tag, a header and a wrapped
+  // content key, and a prekey bundle is signed by the device whose log
+  // carries it.
+  const tags = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg'; // one base64url character per entry
+  const entry = (tag = 'A') => ({ t: tag.repeat(11), h: 'H'.repeat(72), w: 'W'.repeat(64) });
+  const entries = (n) => Array.from({ length: n }, (_, i) => entry(tags[i]));
+  const frame = { k: [entry('A'), entry('B')], c: 'C'.repeat(1024) };
+  const bundle = { ik: bob.encryptionPublicKey, spk: alice.encryptionPublicKey, exp: 1 };
+  const prekeys = { ...bundle, spkSig: await signPrekeyClaim(alice.signingKey, bundle) };
+
   const ref = { id: msgId, author: bob.id };
   const valid = {
     profile: [profileBody(), { name: 'A', enc: alice.encryptionPublicKey }],
@@ -117,6 +138,13 @@ test('body validators', async () => {
     like: [{ target: msgId, value: true }],
     rewisp: [{ target: ref, value: true }, { target: ref, value: false }],
     dm: [box],
+    chat: [
+      frame,
+      { k: [entry()], c: 'C'.repeat(22) }, // one device, the shortest payload
+      { k: entries(LIMITS.chatKeys), c: 'C'.repeat(22) },
+      { k: [{ ...entry(), h: 'H'.repeat(115) }], c: 'C'.repeat(LIMITS.sealedCiphertextLength) },
+    ],
+    prekeys: [prekeys, { ...prekeys, exp: Number.MAX_SAFE_INTEGER }],
     device: [link, unlink, { ...unlink, upTo: 0 }],
   };
   const invalid = {
@@ -161,6 +189,36 @@ test('body validators', async () => {
       { ...box, iv: 'short' },
       { ...box, ct: 'x'.repeat(LIMITS.sealedCiphertextLength + 1) },
     ],
+    chat: [
+      { k: [entry()] }, // no payload
+      { c: frame.c }, // no key entries
+      { ...frame, extra: 1 },
+      { k: [], c: frame.c },
+      { k: entries(LIMITS.chatKeys + 1), c: frame.c },
+      { k: [entry('A'), entry('A')], c: frame.c }, // two entries, one tag
+      { k: [{ ...entry(), t: 'A'.repeat(10) }], c: frame.c },
+      { k: [{ ...entry(), h: 'H'.repeat(71) }], c: frame.c },
+      { k: [{ ...entry(), h: 'H'.repeat(116) }], c: frame.c },
+      { k: [{ ...entry(), w: 'W'.repeat(63) }], c: frame.c },
+      { k: [{ t: entry().t, h: entry().h }], c: frame.c },
+      { k: [{ ...entry(), extra: 1 }], c: frame.c },
+      { k: entry(), c: frame.c },
+      { k: [entry()], c: 'C'.repeat(21) },
+      { k: [entry()], c: 'C'.repeat(LIMITS.sealedCiphertextLength + 1) },
+      { k: [entry()], c: 'not base64url!' },
+    ],
+    prekeys: [
+      { ...prekeys, extra: 1 },
+      { ik: prekeys.ik, spk: prekeys.spk, exp: 1 }, // no signature
+      { ...prekeys, spk: undefined },
+      { ...prekeys, ik: 'short' },
+      { ...prekeys, spk: prekeys.ik }, // a prekey that is the long-term key
+      { ...prekeys, spkSig: prekeys.spkSig.slice(1) },
+      { ...prekeys, exp: 0 },
+      { ...prekeys, exp: -1 },
+      { ...prekeys, exp: 1.5 },
+      { ...prekeys, exp: '1' },
+    ],
     device: [
       { ...link, proof: undefined },
       { ...link, upTo: 3 },
@@ -204,4 +262,32 @@ test('a device message links a key only with that key\'s proof for this log', as
   assert.equal((await verifyMessage(await link({ key: bob.id, name: 'Phone', active: false, upTo: 0 }))).ok, true);
   const self = await link({ key: alice.id, name: 'Me', active: false, upTo: 0 });
   assert.equal((await verifyMessage(self)).ok, false);
+});
+
+test('a prekeys message carries its own device\'s signature over the bundle', async () => {
+  const bundle = { ik: bob.encryptionPublicKey, spk: alice.encryptionPublicKey, exp: Date.now() + 30 * 86_400_000 };
+  const publish = async (body) => (await createMessage(alice, null, 'prekeys', body)).msg;
+
+  const signed = await publish({ ...bundle, spkSig: await signPrekeyClaim(alice.signingKey, bundle) });
+  assert.deepEqual(await verifyMessage(JSON.parse(JSON.stringify(signed))), { ok: true, id: await messageId(signed) });
+
+  // Signed by another key, or over another bundle: the log is still Alice's,
+  // so a bundle quoted out of it would verify against the wrong device.
+  const byBob = await publish({ ...bundle, spkSig: await signPrekeyClaim(bob.signingKey, bundle) });
+  assert.equal((await verifyMessage(byBob)).reason, 'bad prekey signature');
+  const forOther = await signPrekeyClaim(alice.signingKey, { ...bundle, exp: bundle.exp + 1 });
+  assert.equal((await verifyMessage(await publish({ ...bundle, spkSig: forOther }))).reason, 'bad prekey signature');
+
+  // What is signed, byte for byte: a bundle in a contact code has to produce
+  // the same bytes outside the log as inside it.
+  assert.equal(
+    fromUtf8(prekeyClaim(bundle)),
+    `{"exp":${bundle.exp},"ik":"${bundle.ik}","spk":"${bundle.spk}","t":"wisp/prekey"}`,
+  );
+});
+
+test('a chat message round-trips through create and verify', async () => {
+  const body = { k: [{ t: 'A'.repeat(11), h: 'H'.repeat(72), w: 'W'.repeat(64) }], c: 'C'.repeat(256) };
+  const { id, msg } = await createMessage(alice, null, 'chat', body);
+  assert.deepEqual(await verifyMessage(JSON.parse(JSON.stringify(msg))), { ok: true, id });
 });

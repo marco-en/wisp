@@ -1,6 +1,18 @@
 # Wisp — Messaging: DMs and group chat
 
-Status: **stage A built** · stages B and C proposed · 2026-12-09
+Status: **stage A built · stage B release 1 built** · the rest of B and C proposed · 2026-12-10
+
+Stage B release 1 (§18) is the groundwork every client needs before anything writes a
+ratcheted frame: the `chat` and `prekeys` types are validated, stored, replicated and
+ignored ([src/core/feed.js](../src/core/feed.js)), the `strands` object store exists at
+schema v4 ([src/core/idb-backend.js](../src/core/idb-backend.js),
+[memory-backend.js](../src/core/memory-backend.js)), the `chat` data channel is negotiated
+on every connection ([src/net/peer.js](../src/net/peer.js)), and the scoped `chave` /
+`cwant` / `cmsgs` frames have their wire format
+([src/net/strand-frames.js](../src/net/strand-frames.js), over
+[clock.js](../src/net/clock.js), shared with gossip). Nothing writes or sends any of it.
+Tests: `test/stage-b.test.js`, the new bodies in `test/feed.test.js`, and two browser
+tests (the chat channel over real WebRTC, the strands store across a reopen).
 
 Stage A is in [src/core/chat.js](../src/core/chat.js) (the payload, sealing, attachments),
 [src/core/chats.js](../src/core/chats.js) (conversations, history, sending),
@@ -62,7 +74,7 @@ respects the two-release rule for new types (§4, and §18 here).
 | Stage | What it adds | Envelope | Forward secrecy |
 |-------|--------------|----------|-----------------|
 | **A — DMs that work** *(built)* | 1:1 conversations, message requests, attachments, history | the `dm` sealed box **already accepted by every shipped client** | none |
-| **B — the ratchet** | device prekeys, X3DH, Double Ratchet, header encryption, lookup tags | new `prekeys` and `chat` types | yes, plus post-compromise security |
+| **B — the ratchet** *(release 1 built: both types accepted, nothing written)* | device prekeys, X3DH, Double Ratchet, header encryption, lookup tags | new `prekeys` and `chat` types | yes, plus post-compromise security |
 | **C — groups and strands** | group chat, epochs, sender chains, causal order; chat moves off the public log | `chat` in per-conversation logs | as B |
 
 Stage A is worth shipping *because* the type is already validated everywhere: it needs no
@@ -208,6 +220,13 @@ replicated. So:
   The signature is redundant inside a signed log and is there anyway, so a bundle quoted
   out of a log — in an invite code, say — still verifies on its own.
 
+  *As built in release 1*: both keys are validated as X25519 public keys (the encoding of
+  an author id), `spkSig` as a signature, and `exp` as a positive integer — not against
+  the clock, because a message is valid for good and whether a prekey is too old to start
+  a session with is a decision at the time of use. A prekey equal to the device's
+  long-term key is refused, since it would make two of X3DH's three agreements the same
+  value. `verifyMessage` rejects a bundle the log's own device did not sign.
+
 - **No one-time prekeys.** They are the part of X3DH that needs a server to hand out
   single-use values, which §1 forbids. What they buy is replay protection for the first
   message, and **the log gives that for free**: a frame sits at one `seq` in one log, so a
@@ -326,6 +345,11 @@ entries, no duplicate tags; `c` between 22 and 12000 base64url chars; every fiel
 base64url string of the length above; whole message ≤ 16 KB. Nothing in a `chat` body is
 trusted beyond its shape — it is opaque bytes to everyone but a member.
 
+*Built as described in release 1, with `LIMITS.chatKeys` for the entry cap and
+`LIMITS.sealedCiphertextLength` for the payload, which stage A already had. Duplicate tags
+are refused because they would make dispatch ambiguous for whichever receiver they collide
+for, and cost nothing to catch here.*
+
 ## 6. Conversations
 
 ### 6.1 One to one
@@ -410,6 +434,15 @@ info_hash = SHA-1("p2p-social/v1/convo/" + base64url(SHA-256(roomKey)))[0..20]
 - **Strand replication** is scoped to that channel: a `chave` / `cwant` exchange over the
   conversation's own strand ids, never the global `hello` clock (§7.1). A third data
   channel beside `gossip` and `blobs` keeps chat off both.
+
+  *As built in release 1*: the channel is negotiated on every connection (`chat`, id 2),
+  and the frames have their format — `chave { have, more? }`, `cwant { have }` and
+  `cmsgs { msgs }`, the clock chunked as gossip chunks its own. Nothing sends them yet.
+  Their scope comes from the channel rather than a conversation id in the frame: a frame
+  travels encrypted under the room key, so only a member can read one, and membership
+  needs no separate proof. One conversation per encrypted channel is therefore assumed,
+  and multiplexing two conversations with the same peer onto one connection is left to
+  stage C to settle.
 - Rooms count against the room budget (§6) at a priority between followed authors and
   referenced authors, with at least **2** slots reserved for conversations with unread
   frames, because a message waiting is more urgent than a profile that might be viewed.
@@ -448,9 +481,10 @@ sized, placeholder generated — and then diverge:
 
 ## 9. Local state, history and backup
 
-*As built in stage A, one of the four below: `chatMessages`, plus the meta keys
+*As built, two of the four below: `chatMessages` in stage A, plus the meta keys
 `chatScan` (how far each log has been read) and `chatState` (read marks, accepted and
-declined conversations). `chatSessions` and `strands` belong to stages B and C.*
+declined conversations); and `strands` in stage B release 1, at schema v4, empty until
+stage C writes it. `chatSessions` arrives with the ratchet in release 2.*
 
 Four new IndexedDB stores (schema v3, §9):
 
@@ -654,11 +688,36 @@ unreadable to anyone running yesterday's build.
 
 So, in order:
 
-1. **Release 1**: accept, store, replicate and ignore `prekeys` and `chat`. Nothing writes
-   either. This is also when the `strands` store and the scoped `chave`/`cwant` frames
-   land, unused.
+1. **Release 1** *(built)*: accept, store, replicate and ignore `prekeys` and `chat`.
+   Nothing writes either. This is also when the `strands` store and the scoped
+   `chave`/`cwant` frames land, unused.
 2. **Release 2**: devices publish `prekeys`; sessions are established; `chat` is written.
 3. Stage A can ship **before either**, because `dm` is already accepted everywhere.
+
+*As built, release 1 is four things and no behaviour:*
+
+- *`isChatBody` and the `prekeys` validator beside `isSealedBox` in
+  [feed.js](../src/core/feed.js), so both types enter a log and replicate like any other
+  message — which is the whole point: an unknown type makes every later message of that
+  log look like a gap, and `test/stage-b.test.js` pins that a post written after a frame
+  and a bundle still arrives. `views`, the feed, the conversation list and the backup
+  derive nothing from either.*
+- *A `prekeys` message is checked against its own device's signature at ingest
+  (`bad prekey signature`), beside the `device` proof — the one claim in these bodies that
+  can be checked without a session. `prekeyClaim` is exported so a bundle quoted into a
+  contact code (§11) signs and verifies the same bytes.*
+- *The `strands` object store at schema v4, with `loadStrand`, `putStrandMessage` and
+  `deleteStrand` — strict durability, as for `messages`, because our own strand is a log we
+  write. It lands now so that stage C needs no schema upgrade, and the browser test holds
+  it to the property §3.2 asks for: a strand round-trips, is validated by the same
+  `verifyMessage`, and appears in no clock, no author list and no view.*
+- *The `chat` data channel (id 2, beside `gossip` and `blobs`) and the frames it will
+  carry: `chave` / `cwant` as in §7, plus `cmsgs` by analogy with gossip's `msgs`, built
+  and parsed by [strand-frames.js](../src/net/strand-frames.js). The clock chunking is
+  gossip's, moved to [clock.js](../src/net/clock.js) and shared, so a strand clock
+  outgrowing a frame is already handled. Nothing instantiates any of it; the channel is
+  what had to land early, because a negotiated channel the other side never creates
+  swallows every frame sent to it.*
 
 Stage A conversations do not carry into stage B: a sealed-box history stays readable
 locally, and the conversation re-establishes as a ratcheted session, shown as a session
@@ -701,7 +760,12 @@ For stages B and C:
   the exact bucket.
 - `chat`: body validation, exact field sets, duplicate tags refused, 16 KB and entry caps;
   `from` not matching the log's identity refused after decryption; a frame relabelled into
-  another conversation refused by `AD`.
+  another conversation refused by `AD`. *The first three are built in
+  `test/stage-b.test.js` and `test/feed.test.js`, together with what release 1 is really
+  about: a log carrying both new types replicating whole, nothing in `views` or the
+  conversation list changing because of them, a bundle signed by the wrong key refused,
+  the strands store invisible to everything that reads the replicated logs, and the scoped
+  frames chunking, batching and dropping junk.*
 - `groups`: an epoch distributed to every device; a member added and removed, with the
   removed member unable to read the next epoch and the room hash changed; two concurrent
   membership changes merging by the §6.2 rule; a sender key held by one member failing to

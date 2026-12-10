@@ -265,9 +265,15 @@ Modelled on Secure Scuttlebutt.
 | `like`    | `{ target, value: bool }` |
 | `rewisp`  | `{ target, value: bool }` — passing someone's post on unchanged (§4.3) |
 | `dm`      | encrypted envelope (§7) |
+| `chat`    | `{ k: [ { t, h, w } … ], c }`: a ratcheted frame (docs/MESSAGING.md §5) |
+| `prekeys` | `{ ik, spk, spkSig, exp }`: a device's messaging keys (docs/MESSAGING.md §4.2) |
 | `device`  | `{ key, name, active, proof \| upTo }`: a device of this identity (§3.2) |
 
 State changes are new messages, never edits; the latest one wins.
+
+`chat` and `prekeys` are accepted, stored and replicated, and nothing writes
+them yet: that is release 1 of the two-release rule below, for messaging stage
+B (docs/MESSAGING.md §18).
 
 ### Validation (every incoming message)
 
@@ -884,7 +890,7 @@ Mitigations:
 
 Images are pulled on demand, never pushed with gossip (`src/net/blob-exchange.js`, policy in `src/net/media.js`).
 
-- Every connection has a second negotiated data channel, `blobs` (id 1), beside `gossip` (id 0), with its own send queue, so image transfers never delay gossip.
+- Every connection has a second negotiated data channel, `blobs` (id 1), beside `gossip` (id 0), with its own send queue, so image transfers never delay gossip. A third, `chat` (id 2), is negotiated for conversation traffic (docs/MESSAGING.md §7) and nothing sends on it yet; it is open from release 1 so that a peer running the stage that uses it finds the channel there rather than waiting out a timeout.
 - `hello` carries `blobs: true` when the sender serves images. Older peers don't, and are never asked.
 - Frames: `{ t: 'bget', hash }` asks for a blob; `{ t: 'bnone', hash }` refuses (not held, or more than 4 MB still queued for that peer); a binary chunk is `hash (32 bytes) | offset (u32 BE) | total (u32 BE) | ≤ 16 KB of data`, in order.
 - Only hashes a signed post references are requested, with the size the post declared. A chunk that disagrees with that size, or bytes that don't hash to the request, end the attempt; that peer is not asked for the blob again for 60 s.
@@ -939,7 +945,7 @@ follow 100 and the set is already ~2 300 logs.
 ## 9. Storage
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
-- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere).
+- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere); since schema v4, `strands` (per-conversation logs, kept out of `messages` so that nothing deriving state from the logs this device replicates can see one — docs/MESSAGING.md §3.2), empty until the stage that writes it.
 - **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good, and so are those of posts you rewisped or quoted (§4.3); the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.

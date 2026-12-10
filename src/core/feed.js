@@ -23,6 +23,9 @@ export const LIMITS = Object.freeze({
   imageSide: 8192, // px, either side
   thumbLength: 1000, // base64url chars
   altLength: 420,
+  // Key entries in one `chat` body: one per recipient device, plus one per
+  // other device of the sender's own (docs/MESSAGING.md §5, §17).
+  chatKeys: 32,
 });
 
 export const IMAGE_TYPES = Object.freeze(['image/webp', 'image/jpeg']);
@@ -64,6 +67,64 @@ const isSealedBox = (b) =>
   b.keys.length >= 1 &&
   b.keys.length <= MAX_RECIPIENTS &&
   b.keys.every((k) => hasExactKeys(k, ['epk', 'iv', 'wk']) && isB64url(k.epk, PUBLIC_KEY_LENGTH) && isB64url(k.iv, 16) && isB64url(k.wk, 64));
+
+// A ratcheted frame (docs/MESSAGING.md §5), stage B's envelope: key entries,
+// one per recipient device (or one for the whole group, from the sender's
+// chain for the epoch), and the payload encrypted once under a content key
+// each entry wraps.
+//
+//   t  lookup tag, 8 bytes, from the chain step: what a receiver matches
+//      against its precomputed index instead of trial-decrypting
+//   h  the header { dh?, pn, n, e?, g? }, 54-86 bytes, under the header key
+//   w  the wrapped content key, 32 + 16 tag bytes
+//   c  the padded payload under that content key
+//
+// Nothing in here is trusted beyond its shape: to everyone but a member of
+// the conversation it is opaque bytes.
+const CHAT_TAG_LENGTH = 11; // 8 bytes
+const CHAT_HEADER_MIN = 72; // 54 bytes
+const CHAT_HEADER_MAX = 115; // 86 bytes
+const CHAT_WRAPPED_LENGTH = 64; // 32 + 16 tag bytes
+
+const isChatEntry = (e) =>
+  hasExactKeys(e, ['t', 'h', 'w']) &&
+  isB64url(e.t, CHAT_TAG_LENGTH) &&
+  isB64url(e.h) &&
+  e.h.length >= CHAT_HEADER_MIN &&
+  e.h.length <= CHAT_HEADER_MAX &&
+  isB64url(e.w, CHAT_WRAPPED_LENGTH);
+
+const isChatBody = (b) =>
+  hasExactKeys(b, ['k', 'c']) &&
+  Array.isArray(b.k) &&
+  b.k.length >= 1 &&
+  b.k.length <= LIMITS.chatKeys &&
+  b.k.every(isChatEntry) &&
+  // Two entries with one tag would make dispatch ambiguous for the receiver
+  // they collide for, and cost nothing to refuse here.
+  new Set(b.k.map((e) => e.t)).size === b.k.length &&
+  isB64url(b.c) &&
+  b.c.length >= 22 &&
+  b.c.length <= LIMITS.sealedCiphertextLength;
+
+// A device's messaging keys (docs/MESSAGING.md §4.2): `ik`, its long-term
+// X25519 key; `spk`, the prekey it currently offers; `exp`, when that prekey
+// should stop being used; and `spkSig`, the device's own signature over the
+// three. Latest message wins, like every other piece of state.
+//
+// `exp` is not checked against the clock: a message is valid for good, and
+// whether a prekey is too old to start a session with is a decision at the
+// time of use, not a property of the log.
+const isPrekeysBody = (b) =>
+  hasExactKeys(b, ['ik', 'spk', 'spkSig', 'exp']) &&
+  isAuthorId(b.ik) && // an X25519 public key has the same encoding as an author id
+  isAuthorId(b.spk) &&
+  // A prekey equal to the long-term key would make two of X3DH's three
+  // agreements the same value, which is the prekey's whole purpose gone.
+  b.spk !== b.ik &&
+  isB64url(b.spkSig, SIGNATURE_LENGTH) &&
+  Number.isSafeInteger(b.exp) &&
+  b.exp > 0;
 
 const isSide = (v) => Number.isInteger(v) && v >= 1 && v <= LIMITS.imageSide;
 const VARIANT_FIELDS = ['hash', 'type', 'width', 'height', 'bytes'];
@@ -135,6 +196,9 @@ const BODY_VALIDATORS = {
   // fetch its target, so it carries a ref and not a bare message id.
   rewisp: (b) => hasExactKeys(b, ['target', 'value']) && isRef(b.target) && typeof b.value === 'boolean',
   dm: isSealedBox,
+  // Stage B, accepted before anything writes it (docs/MESSAGING.md §18).
+  chat: isChatBody,
+  prekeys: isPrekeysBody,
   device: isDeviceBody,
 };
 
@@ -165,6 +229,20 @@ export const signDeviceClaim = (devicePrivateKey, root) => sign(devicePrivateKey
 
 /** True if `proof` is `key`'s signature agreeing to be a device of `root`. */
 export const isDeviceProof = (key, proof, root) => verify(key, proof, deviceClaim(root));
+
+/**
+ * What a device signs over the prekey bundle it publishes (docs/MESSAGING.md
+ * §4.2). Inside a signed log the signature is redundant; it is there so that a
+ * bundle quoted out of a log — in a contact code, say — still verifies on its
+ * own.
+ */
+export const prekeyClaim = ({ ik, spk, exp }) => utf8(canonicalize({ t: 'wisp/prekey', ik, spk, exp }));
+
+/** Sign a prekey bundle with the key of the device whose log will carry it. */
+export const signPrekeyClaim = (devicePrivateKey, bundle) => sign(devicePrivateKey, prekeyClaim(bundle));
+
+/** True if a `prekeys` body carries `device`'s own signature over its bundle. */
+export const isPrekeySignature = (device, body) => verify(device, body.spkSig, prekeyClaim(body));
 
 const unsignedPart = ({ author, seq, prev, ts, type, body }) => ({ author, seq, prev, ts, type, body });
 
@@ -211,6 +289,9 @@ export async function verifyMessage(msg) {
   }
   if (msg.type === 'device' && msg.body.active && !(await isDeviceProof(msg.body.key, msg.body.proof, msg.author))) {
     return { ok: false, reason: 'bad device proof' };
+  }
+  if (msg.type === 'prekeys' && !(await isPrekeySignature(msg.author, msg.body))) {
+    return { ok: false, reason: 'bad prekey signature' };
   }
   return { ok: true, id: await hashB64url(encoded) };
 }

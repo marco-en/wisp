@@ -7,6 +7,7 @@ export class MemoryBackend {
   #blobs = new Map(); // hash -> Uint8Array
   #blobMeta = new Map(); // hash -> { hash, bytes, lastUsed }
   #chatMessages = new Map(); // message id -> the opened DM (src/core/chats.js)
+  #strands = new Map(); // message id -> a strand log's entry (docs/MESSAGING.md §3.2)
 
   async open() {}
 
@@ -55,6 +56,22 @@ export class MemoryBackend {
 
   async deleteChatMessages(ids) {
     for (const id of ids) this.#chatMessages.delete(id);
+  }
+
+  async loadStrands() {
+    return [...this.#strands.values()].map((entry) => structuredClone(entry));
+  }
+
+  async loadStrand(author) {
+    return (await this.loadStrands()).filter((entry) => entry.msg.author === author).sort((a, b) => a.msg.seq - b.msg.seq);
+  }
+
+  async putStrandMessage(entry) {
+    this.#strands.set(entry.id, structuredClone(entry));
+  }
+
+  async deleteStrand(author) {
+    for (const [id, entry] of this.#strands) if (entry.msg.author === author) this.#strands.delete(id);
   }
 
   async deleteBlobs(hashes) {

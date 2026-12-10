@@ -56,6 +56,17 @@ export class FakeConn extends Emitter {
 
   blobsSent = [];
 
+  /** The chat channel (docs/MESSAGING.md §7), delivered as 'chat-message'. */
+  sendChat(data) {
+    if (this.closed) throw new Error('closed');
+    this.chatSent.push(data);
+    const other = this.other;
+    setTimeout(() => other && !other.closed && other.emit('chat-message', data), 0);
+    return true;
+  }
+
+  chatSent = [];
+
   close() {
     if (this.closed) return;
     this.closed = true;

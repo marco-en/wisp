@@ -3,8 +3,8 @@
 import { test, assert, assertEqual } from './harness.js';
 import { isSupported } from '../../src/core/crypto.js';
 import { randomId } from '../../src/core/encoding.js';
-import { verifyMessage } from '../../src/core/feed.js';
-import { loadOrCreateIdentity } from '../../src/core/identity.js';
+import { createMessage, verifyMessage } from '../../src/core/feed.js';
+import { createIdentity, loadOrCreateIdentity } from '../../src/core/identity.js';
 import { IdbBackend } from '../../src/core/idb-backend.js';
 import { Store } from '../../src/core/store.js';
 import { BlobStore } from '../../src/core/blobs.js';
@@ -70,6 +70,44 @@ test('IdbBackend meta values round-trip', async () => {
     await backend.setMeta('settings', { internet: true, rooms: ['a', 'b'] });
     assertEqual(await backend.getMeta('settings'), { internet: true, rooms: ['a', 'b'] }, 'stored value');
     backend.close();
+  });
+});
+
+test('IdbBackend keeps strands apart from the logs it replicates', async () => {
+  await withDatabase(async (name) => {
+    const backend = new IdbBackend(name);
+    await backend.open();
+    const identity = await loadOrCreateIdentity(backend);
+    const store = new Store(backend);
+    await store.open();
+    await store.publish(identity, 'profile', { name: 'Alice', enc: identity.encryptionPublicKey });
+
+    // A strand is an ordinary log (docs/MESSAGING.md §3.2); only where it is
+    // kept makes it one. Nothing writes these yet: the store is here so that
+    // stage C needs no schema upgrade.
+    const strand = await createIdentity();
+    const body = { k: [{ t: 'A'.repeat(11), h: 'H'.repeat(72), w: 'W'.repeat(64) }], c: 'C'.repeat(256) };
+    const first = await createMessage(strand, null, 'chat', body);
+    const second = await createMessage(strand, { seq: 1, id: first.id }, 'chat', body);
+    await backend.putStrandMessage({ ...second, receivedAt: 2 });
+    await backend.putStrandMessage({ ...first, receivedAt: 1 });
+    backend.close();
+
+    const reopened = new IdbBackend(name);
+    await reopened.open();
+    const kept = await reopened.loadStrand(strand.id);
+    assertEqual(kept.map((entry) => entry.msg.seq), [1, 2], 'strand entries in seq order after reopen');
+    assert((await verifyMessage(kept[1].msg)).ok, 'a strand entry is validated like any message');
+    assertEqual((await reopened.loadStrands()).length, 2, 'every strand entry');
+    assertEqual(await reopened.loadStrand(identity.id), [], 'a log with no strand entries');
+
+    const logs = new Store(reopened);
+    await logs.open();
+    assertEqual(logs.clock(), { [identity.id]: 1 }, 'strands are not logs this device replicates');
+
+    await reopened.deleteStrand(strand.id);
+    assertEqual(await reopened.loadStrands(), [], 'a conversation left takes its strand with it');
+    reopened.close();
   });
 });
 

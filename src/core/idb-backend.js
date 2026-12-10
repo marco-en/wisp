@@ -6,6 +6,7 @@
 //   blobs     Uint8Array    out-of-line key: the blob's hash            (v2)
 //   blobMeta  { hash, bytes, lastUsed }  keyPath 'hash', loaded at startup (v2)
 //   chatMessages  { id, partner, ... }  keyPath 'id'                     (v3)
+//   strands   { id, msg }   keyPath 'id', index 'author' on msg.author   (v4)
 //
 // Blob bytes and their metadata live apart so startup reads only the small
 // records, never the images.
@@ -14,8 +15,14 @@
 // (docs/MESSAGING.md): a sealed message costs a key agreement to open, so
 // opening it once and keeping the result is what stops a startup from
 // re-trying every DM ever received.
+//
+// strands holds the per-conversation logs of docs/MESSAGING.md §3.2, kept
+// apart from `messages` so that nothing deriving state from the logs this
+// device replicates can ever see one: a strand is not a person and must not
+// turn into a profile, a feed item or a name. Nothing writes it yet — it is
+// here so that stage C needs no schema upgrade (§18).
 
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 function done(request) {
   return new Promise((resolve, reject) => {
@@ -50,6 +57,9 @@ export class IdbBackend {
       if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
       if (!db.objectStoreNames.contains('blobMeta')) db.createObjectStore('blobMeta', { keyPath: 'hash' });
       if (!db.objectStoreNames.contains('chatMessages')) db.createObjectStore('chatMessages', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('strands')) {
+        db.createObjectStore('strands', { keyPath: 'id' }).createIndex('author', 'msg.author');
+      }
     };
     this.#db = await done(request);
     // Let a newer version of the app (in another tab) upgrade the schema.
@@ -119,6 +129,38 @@ export class IdbBackend {
     if (!ids.length) return;
     const tx = this.#db.transaction('chatMessages', 'readwrite', { durability: 'strict' });
     for (const id of ids) tx.objectStore('chatMessages').delete(id);
+    return committed(tx);
+  }
+
+  // ---------------------------------------------------------- strands (v4)
+  //
+  // Entries are { id, msg, receivedAt }, exactly as in `messages`: a strand is
+  // an ordinary log, validated by the same code (docs/MESSAGING.md §3.2).
+
+  async loadStrands() {
+    return done(this.#db.transaction('strands', 'readonly').objectStore('strands').getAll());
+  }
+
+  /** One strand's entries in seq order, or [] for a strand this device holds nothing of. */
+  async loadStrand(author) {
+    const rows = await done(this.#db.transaction('strands', 'readonly').objectStore('strands').index('author').getAll(author));
+    return rows.sort((a, b) => a.msg.seq - b.msg.seq);
+  }
+
+  async putStrandMessage(entry) {
+    // Strict durability, as for `messages`: our own strand is a log we write,
+    // and losing an entry we have already sent would make us reuse its seq.
+    const tx = this.#db.transaction('strands', 'readwrite', { durability: 'strict' });
+    tx.objectStore('strands').put(entry);
+    return committed(tx);
+  }
+
+  /** Forget a whole strand: a conversation left, or history past its retention (§10). */
+  async deleteStrand(author) {
+    const tx = this.#db.transaction('strands', 'readwrite', { durability: 'strict' });
+    const store = tx.objectStore('strands');
+    const ids = await done(store.index('author').getAllKeys(author));
+    for (const id of ids) store.delete(id);
     return committed(tx);
   }
 
