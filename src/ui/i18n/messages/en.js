@@ -25,6 +25,7 @@ export const messages = {
   'shell.network': 'Network',
   'shell.yourProfile': 'Your profile',
   'shell.you': 'You',
+  'shell.sourceCode': 'Source code',
   'shell.peers': { one: '{count} peer', other: '{count} peers' },
 
   'theme.system': 'Theme: system',

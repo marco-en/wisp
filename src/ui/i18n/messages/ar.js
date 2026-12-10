@@ -19,6 +19,7 @@ export const messages = {
   'shell.network': 'الشبكة',
   'shell.yourProfile': 'ملفك الشخصي',
   'shell.you': 'أنت',
+  'shell.sourceCode': 'الشيفرة المصدرية',
   'shell.peers': {
     zero: 'لا نظراء',
     one: 'نظير واحد',

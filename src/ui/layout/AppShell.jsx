@@ -7,6 +7,7 @@ import BottomNavigation from '@mui/material/BottomNavigation';
 import BottomNavigationAction from '@mui/material/BottomNavigationAction';
 import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
+import Link from '@mui/material/Link';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemIcon from '@mui/material/ListItemIcon';
@@ -29,6 +30,7 @@ import { NAV_ITEMS, activeSection } from './navigation.jsx';
 
 const NAV_WIDTH = 176;
 const CONTENT_WIDTH = 640;
+const SOURCE_URL = 'https://github.com/marco-en/wisp'; // the AGPL asks that users can get the source
 
 export function AppShell() {
   const me = useMe();
@@ -55,10 +57,23 @@ export function AppShell() {
         <SideNav active={active} />
         <Box component="main" className="content" sx={{ minWidth: 0 }}>
           <Outlet />
+          <SourceLink />
         </Box>
       </Box>
       <BottomNav active={active} />
     </Box>
+  );
+}
+
+function SourceLink() {
+  const t = useT();
+  return (
+    <Typography component="footer" variant="caption" sx={{ display: 'block', textAlign: 'center', mt: 4, color: 'text.secondary' }}>
+      <Link href={SOURCE_URL} target="_blank" rel="noopener noreferrer" color="inherit" className="source-link">
+        {t('shell.sourceCode')}
+      </Link>
+      {' · AGPL-3.0'}
+    </Typography>
   );
 }
 

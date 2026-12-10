@@ -17,6 +17,7 @@ export const messages = {
   'shell.network': 'ネットワーク',
   'shell.yourProfile': 'あなたのプロフィール',
   'shell.you': 'あなた',
+  'shell.sourceCode': 'ソースコード',
   'shell.peers': { other: 'ピア {count} 台' },
 
   'theme.system': 'テーマ: システムに合わせる',

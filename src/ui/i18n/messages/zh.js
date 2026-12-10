@@ -18,6 +18,7 @@ export const messages = {
   'shell.network': '网络',
   'shell.yourProfile': '你的个人资料',
   'shell.you': '你',
+  'shell.sourceCode': '源代码',
   'shell.peers': { other: '{count} 个对端' },
 
   'theme.system': '主题：跟随系统',

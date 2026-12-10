@@ -16,6 +16,7 @@ export const messages = {
   'shell.network': 'Red',
   'shell.yourProfile': 'Tu perfil',
   'shell.you': 'Tú',
+  'shell.sourceCode': 'Código fuente',
   'shell.peers': { one: '{count} par', other: '{count} pares' },
 
   'theme.system': 'Tema: sistema',

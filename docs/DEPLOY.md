@@ -10,9 +10,8 @@ npm run test:browser          # headless Chrome: browser units + e2e on the buil
 
 # 3. Commit
 git add -A
-git status                     # expect: 3 new src/core files, 1 new test, ~13 modified
-git commit -F- <<'EOF'
-DM stage C: group chat
+git status
+git commit 
 
 
 # 4. Push

@@ -168,3 +168,15 @@ npm run check:trackers # offer/answer round trip through every listed tracker (n
 Both browser commands build the app into `dist/` first. Set `CHROME_PATH` if Chrome
 isn't found. The browser unit tests can also be run by hand: `npm start`, then open
 http://localhost:8080/test/browser/.
+
+## License
+
+Copyright (C) 2026 Marco Ennilo
+
+Wisp is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+In short: anyone may use, change and share Wisp, but whoever distributes a modified
+version, or runs one as a service that others use over a network, must make its source
+code available under the same license.
