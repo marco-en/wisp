@@ -31,6 +31,7 @@ export class Media extends Emitter {
   #prefetch;
   #isMetered;
   #index;
+  #sources = []; // where blob references come from besides signed posts (addSource)
   // Rebuilt together whenever what we keep may have changed.
   #keepers = null; // Set(every log of me and of the people I follow)
   #passedOn = null; // Set(hash): the images of posts I rewisped or quoted
@@ -89,7 +90,20 @@ export class Media extends Emitter {
     return this.#exchange.status(hash);
   }
 
-  /** Fetch a blob some post references, ahead of background prefetching. */
+  /**
+   * Another place a blob reference can come from, beside the signed posts of
+   * `ImageIndex`: (hash) => { bytes, author, keep } or null.
+   *
+   * DM attachments need it (docs/MESSAGING.md §8): their hashes live in a
+   * sealed payload, which this layer cannot read, and the bytes are
+   * ciphertext — so the size to expect and the log to ask for it come from the
+   * conversation service instead. `keep: true` means never evict it.
+   */
+  addSource(source) {
+    this.#sources.push(source);
+  }
+
+  /** Fetch a blob a signed post or a source references, ahead of background prefetching. */
   request(hash) {
     this.#want(hash, PRIORITY.visible);
   }
@@ -111,7 +125,8 @@ export class Media extends Emitter {
    */
   keeps(hash) {
     if (!this.#keepers) this.#rebuild();
-    return this.#passedOn.has(hash) || this.#index.referencedBy(hash, this.#keepers);
+    if (this.#passedOn.has(hash) || this.#index.referencedBy(hash, this.#keepers)) return true;
+    return this.#fromSources(hash)?.keep === true;
   }
 
   setPrefetch(mode) {
@@ -193,10 +208,24 @@ export class Media extends Emitter {
     return [...new Set(ids)].sort((a, b) => when.get(b) - when.get(a));
   }
 
+  #fromSources(hash) {
+    for (const source of this.#sources) {
+      const ref = source(hash);
+      if (ref) return ref;
+    }
+    return null;
+  }
+
   #want(hash, priority) {
     const ref = this.#index.get(hash);
-    if (!ref) return; // only blobs a signed post committed to
-    this.#exchange.want(hash, { bytes: ref.bytes, author: ref.authors.values().next().value, priority });
+    if (ref) {
+      this.#exchange.want(hash, { bytes: ref.bytes, author: ref.authors.values().next().value, priority });
+      return;
+    }
+    // Not in a signed post: a DM attachment, or nothing we know of. A blob
+    // nobody committed to a size for is never asked for (DESIGN.md §7.2).
+    const extra = this.#fromSources(hash);
+    if (extra) this.#exchange.want(hash, { bytes: extra.bytes, author: extra.author ?? null, priority });
   }
 
   #prefetchAllowed() {

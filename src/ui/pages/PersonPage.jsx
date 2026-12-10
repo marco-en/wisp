@@ -17,7 +17,7 @@ import { useNetworkState } from '../state/network.js';
 import { useT } from '../i18n/index.jsx';
 import { IdLine, StatusDot } from '../components/common.jsx';
 import { UserAvatar } from '../components/UserAvatar.jsx';
-import { DisplayName, FollowButton } from '../components/people.jsx';
+import { DisplayName, FollowButton, MessageButton } from '../components/people.jsx';
 import { FeedList, PostList } from '../components/posts.jsx';
 
 export function PersonPage({ author }) {
@@ -47,7 +47,10 @@ export function PersonPage({ author }) {
               </Typography>
               <IdLine id={author} />
             </Box>
-            <FollowButton author={author} />
+            <Stack spacing={1} sx={{ alignItems: 'stretch' }}>
+              <FollowButton author={author} />
+              <MessageButton author={author} />
+            </Stack>
           </Stack>
           {bio && (
             <Typography className="bio" sx={{ mt: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>

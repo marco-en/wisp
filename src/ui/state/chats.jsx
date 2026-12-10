@@ -1,0 +1,117 @@
+// React side of conversations: the snapshot every Messages screen reads, and
+// the hook that turns an encrypted attachment into something an <img> can show.
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { decryptImage } from '../../core/chat.js';
+import { useServices } from './services.jsx';
+import { useEmitterVersion } from './useEmitter.js';
+
+const ChatsContext = createContext(null);
+
+export function ChatsProvider({ children }) {
+  const { chats } = useServices();
+  const version = useEmitterVersion(chats, ['change']);
+  // `version` stands for the service's content, which changes in place.
+  const snapshot = useMemo(() => chats.snapshot(), [chats, version]);
+  return <ChatsContext.Provider value={snapshot}>{children}</ChatsContext.Provider>;
+}
+
+/** @returns {{ scanning, conversations, open, requests, unreadTotal }} */
+export function useChats() {
+  const snapshot = useContext(ChatsContext);
+  if (!snapshot) throw new Error('useChats() outside <ChatsProvider>');
+  return snapshot;
+}
+
+/** One conversation, including an empty one for a person never written to. */
+export function useConversation(partner) {
+  const { conversations } = useChats();
+  return useMemo(
+    () => conversations.find((c) => c.partner === partner) ?? { partner, messages: [], last: null, unread: 0, state: 'open' },
+    [conversations, partner],
+  );
+}
+
+// One object URL per decrypted attachment, shared by every component showing
+// it and revoked a while after the last of them goes away. The decrypted bytes
+// are never cached beyond the URL: the browser holds the blob, we hold a
+// string.
+const REVOKE_DELAY_MS = 30_000;
+const urls = new Map(); // hash -> { promise, url, users, timer }
+
+function acquire(media, version) {
+  let slot = urls.get(version.hash);
+  if (!slot) {
+    slot = { url: null, users: 0, timer: null, promise: null };
+    slot.promise = media
+      .bytes(version.hash)
+      .then((ciphertext) => (ciphertext ? decryptImage(version, ciphertext) : null))
+      .then((bytes) => {
+        if (!bytes) {
+          urls.delete(version.hash); // evicted, or it did not decrypt
+          return null;
+        }
+        slot.url = URL.createObjectURL(new Blob([bytes], { type: version.type }));
+        return slot.url;
+      })
+      .catch(() => {
+        // A payload that named a key the blob does not open with. The picture
+        // stays a placeholder; there is nothing useful to say about it.
+        urls.delete(version.hash);
+        return null;
+      });
+    urls.set(version.hash, slot);
+  }
+  clearTimeout(slot.timer);
+  slot.users++;
+  return slot.promise;
+}
+
+function release(hash) {
+  const slot = urls.get(hash);
+  if (!slot || --slot.users > 0) return;
+  slot.timer = setTimeout(() => {
+    if (slot.users > 0) return;
+    if (slot.url) URL.revokeObjectURL(slot.url);
+    urls.delete(hash);
+  }, REVOKE_DELAY_MS);
+}
+
+/**
+ * An object URL for one encrypted attachment version, fetching its ciphertext
+ * from peers while `load` is true: { url, status }. The hash is the hash of
+ * the ciphertext, so the blob layer checks and serves it like any other blob
+ * (docs/MESSAGING.md §8); the key comes from the sealed payload and never
+ * leaves this device.
+ */
+export function useAttachmentUrl(version, { load = true } = {}) {
+  const { media } = useServices();
+  const hash = version?.hash ?? '';
+  const wanted = Boolean(version) && load;
+
+  const subscribe = useCallback(
+    (onChange) => (hash ? media.on('change', (changed) => changed === hash && onChange()) : () => {}),
+    [media, hash],
+  );
+  const status = useSyncExternalStore(subscribe, () => (hash ? media.status(hash) : 'idle'));
+
+  useEffect(() => {
+    if (wanted && status === 'idle') media.request(hash);
+  }, [media, hash, wanted, status]);
+
+  const ready = wanted && status === 'ready';
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!ready) return undefined;
+    let live = true;
+    acquire(media, version).then((value) => live && setUrl(value));
+    return () => {
+      live = false;
+      release(hash);
+    };
+    // `version` is a field of a signed-and-sealed payload: for one hash it never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [media, hash, ready]);
+
+  return { url: ready ? url : null, status };
+}

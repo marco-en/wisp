@@ -8,6 +8,7 @@ export const messages = {
   'nav.home': 'Inicio',
   'nav.everyone': 'Todos',
   'nav.people': 'Personas',
+  'nav.messages': 'Privados',
   'nav.network': 'Red',
   'nav.profile': 'Perfil',
   'nav.sections': 'Secciones',
@@ -70,6 +71,40 @@ export const messages = {
   'people.empty': 'Aún no hay nadie aquí. Conéctate a pares desde la sección Red, o sigue a alguien por su ID.',
   'people.posts': { one: '{count} mensaje', other: '{count} mensajes' },
   'people.followers': { one: '{count} seguidor', other: '{count} seguidores' },
+
+  // --------------------------------------------------------------- messages
+  'messages.message': 'Escribir',
+  'messages.intro':
+    'Los mensajes privados van cifrados de extremo a extremo: solo las dos personas de la conversación pueden leerlos. A quién escribes queda oculto; que hayas escrito, no.',
+  'messages.empty': 'Aún no hay mensajes privados. Abre la página de alguien y elige Escribir.',
+  'messages.reading': 'Leyendo lo que ha llegado…',
+  'messages.conversationEmpty': 'Aquí todavía no hay nada. Escribe el primer mensaje.',
+  'messages.notesToSelf': 'Tus propias notas',
+  'messages.notesEmpty': 'Notas para ti. Solo tus dispositivos pueden leerlas.',
+  'messages.nothingYet': 'Nada todavía',
+  'messages.youSaid': 'Tú: {text}',
+  'messages.imageCount': { one: '{count} imagen', other: '{count} imágenes' },
+  'messages.placeholder': 'Escribe un mensaje',
+  'messages.cannotWrite': 'Todavía no puedes escribir a esta persona',
+  'messages.yourMessage': 'Tu mensaje',
+  'messages.send': 'Enviar',
+  'messages.more': 'Más',
+  'messages.viewProfile': 'Ver el perfil',
+  'messages.openImage': 'Abrir {label} a tamaño completo',
+  'messages.requests': { one: '{count} solicitud', other: '{count} solicitudes' },
+  'messages.requestNote': 'Te ha escrito alguien a quien no sigues. No se carga nada suyo hasta que aceptes.',
+  'messages.accept': 'Aceptar',
+  'messages.decline': 'Rechazar',
+  'messages.declinedNote': 'Has rechazado esta conversación. A la otra persona no se le ha dicho nada.',
+  'messages.noKeyShort': 'Esta persona aún no ha publicado un perfil.',
+  'messages.noKeyNote':
+    'Esta persona aún no ha publicado un perfil, así que no hay clave con la que cifrar. Podrás escribirle cuando su perfil llegue a este dispositivo.',
+  'messages.encryptionNote':
+    'Cifrado de extremo a extremo, pero <b>todavía sin secreto hacia el futuro</b>: quien se quede con este dispositivo, o con la contraseña de tu copia de seguridad, puede leer todo el historial. Las claves que cambian con cada mensaje llegarán después.',
+  'messages.forget': 'Quitar de este dispositivo',
+  'messages.forgetTitle': '¿Quitar esta conversación?',
+  'messages.forgetText':
+    'Los mensajes se quitan de este dispositivo, que deja de leerlos. Los mensajes cifrados en sí se quedan en los registros a los que pertenecen —el tuyo y el suyo— porque un registro que solo crece no puede olvidar. Tus otros dispositivos conservan sus propias copias.',
 
   'person.tabPosts': 'Mensajes',
   'person.tabReplies': 'Respuestas',
@@ -475,4 +510,10 @@ export const messages = {
   'errors.image.noPreview': 'No se pudo hacer una previsualización de esta imagen.',
   'errors.image.stillTooLarge': 'Esta imagen sigue siendo demasiado grande incluso a menor tamaño.',
   'errors.image.failed': 'No se pudo procesar esta imagen.',
+  // Escribir un mensaje (src/core/chats.js)
+  'errors.chat.noKey': 'Esta persona aún no ha publicado un perfil, así que no hay clave con la que cifrar.',
+  'errors.chat.badPartner': 'Ese ID no es válido.',
+  'errors.chat.tooLong': 'Este mensaje es demasiado largo para cifrarlo de una pieza. Envía menos texto, o menos imágenes.',
+  'errors.chat.empty': 'No hay nada que enviar.',
+  'errors.chat.badAttachment': 'No se pudo guardar un adjunto.',
 };

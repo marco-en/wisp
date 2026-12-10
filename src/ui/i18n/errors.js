@@ -26,4 +26,4 @@ export function reasonMessage(t, reason) {
   return errorMessage(t, reason);
 }
 
-export { errorMessage as imageMessage };
+export { errorMessage as imageMessage, errorMessage as chatMessage };

@@ -9,6 +9,7 @@ export const messages = {
   'nav.home': 'ホーム',
   'nav.everyone': 'みんな',
   'nav.people': 'ユーザー',
+  'nav.messages': 'メッセージ',
   'nav.network': 'ネットワーク',
   'nav.profile': 'プロフィール',
   'nav.sections': 'セクション',
@@ -71,6 +72,40 @@ export const messages = {
   'people.empty': 'まだ誰もいません。「ネットワーク」でピアにつなぐか、ID でフォローしてください。',
   'people.posts': { other: '投稿 {count} 件' },
   'people.followers': { other: 'フォロワー {count} 人' },
+
+  // --------------------------------------------------------------- messages
+  'messages.message': 'メッセージ',
+  'messages.intro':
+    'ダイレクトメッセージはエンドツーエンドで暗号化されます。読めるのは二人だけです。誰に送ったかは隠れますが、送ったことは隠れません。',
+  'messages.empty': 'まだメッセージがありません。誰かのページを開いて「メッセージ」を選んでください。',
+  'messages.reading': '届いたものを読み込んでいます…',
+  'messages.conversationEmpty': 'まだ何もありません。最初のメッセージを書いてください。',
+  'messages.notesToSelf': '自分用のメモ',
+  'messages.notesEmpty': '自分用のメモです。読めるのは自分の端末だけです。',
+  'messages.nothingYet': 'まだありません',
+  'messages.youSaid': '自分: {text}',
+  'messages.imageCount': { other: '画像 {count} 枚' },
+  'messages.placeholder': 'メッセージを書く',
+  'messages.cannotWrite': 'この人にはまだ送れません',
+  'messages.yourMessage': 'あなたのメッセージ',
+  'messages.send': '送信',
+  'messages.more': 'その他',
+  'messages.viewProfile': 'プロフィールを見る',
+  'messages.openImage': '{label} を元のサイズで開く',
+  'messages.requests': { other: 'リクエスト {count} 件' },
+  'messages.requestNote': 'フォローしていない人からのメッセージです。承認するまで、その人のものは何も読み込みません。',
+  'messages.accept': '承認',
+  'messages.decline': '拒否',
+  'messages.declinedNote': 'この会話を拒否しました。相手には伝わっていません。',
+  'messages.noKeyShort': 'この人はまだプロフィールを公開していません。',
+  'messages.noKeyNote':
+    'この人はまだプロフィールを公開していないため、暗号化する鍵がありません。プロフィールがこの端末に届けば送れるようになります。',
+  'messages.encryptionNote':
+    'エンドツーエンドで暗号化されていますが、<b>まだ前方秘匿性はありません</b>。この端末やバックアップのパスワードを手に入れた人は、履歴をすべて読めます。メッセージごとに変わる鍵はこれからです。',
+  'messages.forget': 'この端末から削除',
+  'messages.forgetTitle': 'この会話を削除しますか？',
+  'messages.forgetText':
+    'メッセージはこの端末から削除され、以後この端末では読み取られません。暗号化されたメッセージ自体は、それが属するログ（自分のものと相手のもの）に残ります。追記のみのログは忘れることができないからです。自分の他の端末はそれぞれの控えを保持します。',
 
   'person.tabPosts': '投稿',
   'person.tabReplies': '返信',
@@ -464,4 +499,10 @@ export const messages = {
   'errors.image.noPreview': 'この画像のプレビューを作れませんでした。',
   'errors.image.stillTooLarge': '縮小しても、この画像は大きすぎます。',
   'errors.image.failed': 'この画像を処理できませんでした。',
+  // メッセージを書く（src/core/chats.js）
+  'errors.chat.noKey': 'この人はまだプロフィールを公開していないため、暗号化する鍵がありません。',
+  'errors.chat.badPartner': '有効な ID ではありません。',
+  'errors.chat.tooLong': 'このメッセージは長すぎて一度に暗号化できません。文字数か画像を減らしてください。',
+  'errors.chat.empty': '送るものがありません。',
+  'errors.chat.badAttachment': '添付を保存できませんでした。',
 };

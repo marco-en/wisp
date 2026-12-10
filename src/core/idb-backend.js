@@ -5,11 +5,17 @@
 //   meta      any value     out-of-line keys (identity keys, settings, ...)
 //   blobs     Uint8Array    out-of-line key: the blob's hash            (v2)
 //   blobMeta  { hash, bytes, lastUsed }  keyPath 'hash', loaded at startup (v2)
+//   chatMessages  { id, partner, ... }  keyPath 'id'                     (v3)
 //
 // Blob bytes and their metadata live apart so startup reads only the small
 // records, never the images.
+//
+// chatMessages holds the plaintext of the DMs this device has opened
+// (docs/MESSAGING.md): a sealed message costs a key agreement to open, so
+// opening it once and keeping the result is what stops a startup from
+// re-trying every DM ever received.
 
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 function done(request) {
   return new Promise((resolve, reject) => {
@@ -43,6 +49,7 @@ export class IdbBackend {
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
       if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
       if (!db.objectStoreNames.contains('blobMeta')) db.createObjectStore('blobMeta', { keyPath: 'hash' });
+      if (!db.objectStoreNames.contains('chatMessages')) db.createObjectStore('chatMessages', { keyPath: 'id' });
     };
     this.#db = await done(request);
     // Let a newer version of the app (in another tab) upgrade the schema.
@@ -91,6 +98,27 @@ export class IdbBackend {
   async putBlobMeta(meta) {
     const tx = this.#db.transaction('blobMeta', 'readwrite');
     tx.objectStore('blobMeta').put(meta);
+    return committed(tx);
+  }
+
+  async loadChatMessages() {
+    return done(this.#db.transaction('chatMessages', 'readonly').objectStore('chatMessages').getAll());
+  }
+
+  async putChatMessages(records) {
+    if (!records.length) return;
+    // Strict durability: losing one would not lose the message — the sealed
+    // form is in a log — but the scan marker beside it would stop this device
+    // ever opening it again.
+    const tx = this.#db.transaction('chatMessages', 'readwrite', { durability: 'strict' });
+    for (const record of records) tx.objectStore('chatMessages').put(record);
+    return committed(tx);
+  }
+
+  async deleteChatMessages(ids) {
+    if (!ids.length) return;
+    const tx = this.#db.transaction('chatMessages', 'readwrite', { durability: 'strict' });
+    for (const id of ids) tx.objectStore('chatMessages').delete(id);
     return committed(tx);
   }
 

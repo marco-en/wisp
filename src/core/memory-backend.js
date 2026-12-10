@@ -6,6 +6,7 @@ export class MemoryBackend {
   #meta = new Map();
   #blobs = new Map(); // hash -> Uint8Array
   #blobMeta = new Map(); // hash -> { hash, bytes, lastUsed }
+  #chatMessages = new Map(); // message id -> the opened DM (src/core/chats.js)
 
   async open() {}
 
@@ -42,6 +43,18 @@ export class MemoryBackend {
 
   async putBlobMeta(meta) {
     if (this.#blobs.has(meta.hash)) this.#blobMeta.set(meta.hash, { ...meta });
+  }
+
+  async loadChatMessages() {
+    return [...this.#chatMessages.values()].map((record) => structuredClone(record));
+  }
+
+  async putChatMessages(records) {
+    for (const record of records) this.#chatMessages.set(record.id, structuredClone(record));
+  }
+
+  async deleteChatMessages(ids) {
+    for (const id of ids) this.#chatMessages.delete(id);
   }
 
   async deleteBlobs(hashes) {

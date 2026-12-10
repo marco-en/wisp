@@ -68,7 +68,18 @@ Arabic (milestone 10). A first visit follows the browser's own language preferen
 is no server, so `navigator.languages` is the `Accept-Language` list it would send — and
 the menu in the top bar changes it and remembers the choice. Arabic mirrors the whole
 interface, not just the text (see [DESIGN.md §10](docs/DESIGN.md#10-the-interfaces-language)).
-Next: encrypted direct messages and blocking (the rest of milestone 4).
+Direct messages are done (the rest of milestone 4, bar blocking): a Messages section with
+one-to-one conversations, encrypted end to end with hidden recipients, so an observer sees
+that you sent a private message and never to whom. Attachments go through the same
+resizing as a post's images and are then encrypted under a key of their own, so any peer
+can relay one and none can read it. A first message from someone you don't follow waits in
+a requests list, and accepting or declining tells the sender nothing. Starting a
+conversation asks every peer for the other person's log but joins no room for them, so the
+trackers learn nothing from it. The one real limit, which every conversation says out
+loud: there is **no forward secrecy yet**, so a stolen device or backup password reads the
+whole history. The design, and the two stages that fix it (a ratchet, then group chat),
+are in [MESSAGING.md](docs/MESSAGING.md).
+Next: forward secrecy for messages (MESSAGING.md stage B) and blocking.
 
 | Module | Purpose |
 |--------|---------|
@@ -85,6 +96,8 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 | [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own logs (devices included) and own images; open, check, restore |
 | [src/core/store.js](src/core/store.js) | Append-only logs with serialized writes; `publish`, `ingest`, `clock`, `entries` |
 | [src/core/views.js](src/core/views.js) | Derived state per person (all their devices): profiles, follows, followers, likes, rewisps, threads, feeds |
+| [src/core/chat.js](src/core/chat.js) | What a direct message carries: the sealed payload, padding, who it counts as being from, encrypted attachments |
+| [src/core/chats.js](src/core/chats.js) | Conversations: opening each `dm` once and keeping what opens, history, unread and request state, sending |
 | [src/core/idb-backend.js](src/core/idb-backend.js) | IndexedDB persistence (browser) |
 | [src/core/memory-backend.js](src/core/memory-backend.js) | In-memory persistence (tests) |
 | [src/net/peer.js](src/net/peer.js) | One WebRTC connection: negotiated data channel, non-trickle ICE, send queue with backpressure |
@@ -103,10 +116,10 @@ Next: encrypted direct messages and blocking (the rest of milestone 4).
 |------|---------|
 | [src/ui/Root.jsx](src/ui/Root.jsx), [src/ui/theme.js](src/ui/theme.js), [src/ui/styles.js](src/ui/styles.js) | Material UI theme (light/dark as CSS variables, follows the system or the toggle) and the style cache per writing direction (right-to-left mirroring) |
 | [src/ui/i18n/](src/ui/i18n/) | The interface's language: which one to show and remembering it, the message catalogues (one lazy chunk per language), plurals and placeholders, dates and sizes, error codes from `core`/`net` |
-| [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
+| [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/messages`, `#/messages/<id>` (one conversation), `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
-| [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEntry`/`useName`/`useSeedFromLink` (a wisp that came in a link), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
-| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like/share buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), sharing a link to a wisp, profile form, devices and linking, backup and restore, avatars, follow buttons, status dots, copy/code boxes |
+| [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEntry`/`useName`/`useSeedFromLink` (a wisp that came in a link), `useChats`/`useConversation` (conversations) and `useAttachmentUrl` (fetch and decrypt a DM's picture), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like/share buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), sharing a link to a wisp, profile form, devices and linking, backup and restore, avatars, follow and message buttons, message bubbles and the conversation box, status dots, copy/code boxes |
 | [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
 
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an

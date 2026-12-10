@@ -909,11 +909,29 @@ follow 100 and the set is already ~2 300 logs.
 ## 8. Cryptography
 
 - **Signatures**: Ed25519 on every message.
-- **DMs: sealed box with hidden recipients.**
+- **DMs: sealed box with hidden recipients** (built; the design and what comes after it
+  are in [MESSAGING.md](MESSAGING.md), whose stage A this is).
   - A random content key encrypts the payload (AES-256-GCM).
   - For each recipient, including the sender so they can read their own sent messages, an ephemeral X25519 key plus HKDF-SHA256 derives a key-wrapping key for the content key.
   - The envelope lists **no recipient IDs**. Clients trial-decrypt `dm` messages (one key agreement per entry) and keep what opens. Observers see that a DM exists and who sent it, not who receives it. Entries are shuffled.
-  - The plaintext includes `from` and `to`; readers require `from === author`, which prevents re-posting someone else's ciphertext as your own.
+  - The plaintext is **padded to a size bucket** (256, 1024, 4096 bytes, then as much as
+    fits) before it is sealed, so the length of a box says little about the length of
+    what was written.
+  - The plaintext includes `from` and `to`; readers require `from` to be the identity the
+    log's `author` belongs to (§3.2), which prevents re-posting someone else's ciphertext
+    as your own.
+  - Opening one costs a key agreement per entry, so each `dm` is tried **once**: the
+    plaintext of what opens is kept, and how far each log has been read is kept with it
+    (§9). A conversation also puts the other person's logs in `setWanted` **without
+    joining their room** (§6), so a conversation is replicated without telling the
+    trackers who talks to whom.
+  - **Attachments** are prepared like a post's images (§4.2) and then encrypted under a
+    random key each; the blob stored and transferred is the ciphertext, and its hash —
+    its address — is the hash of that ciphertext. So any peer can relay a DM attachment
+    and none can read one. The key travels in the sealed payload.
+  - **No forward secrecy**: one X25519 key opens every DM ever sent to it, and the
+    ciphertexts have been replicated. That is what [MESSAGING.md](MESSAGING.md) stage B
+    is for, and the interface says so in every conversation until then.
 - **Backup**: PBKDF2-SHA256 (600k iterations) + AES-256-GCM over the whole file (§3.1).
 - **Peer handshake**: unauthenticated in v1 (stored data is self-authenticating). Later: a signed challenge in `hello` bound to the DTLS fingerprints.
 - Ed25519/X25519 support is checked at startup; the app refuses to run without it.
@@ -921,7 +939,7 @@ follow 100 and the set is already ~2 300 logs.
 ## 9. Storage
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
-- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup).
+- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere).
 - **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good, and so are those of posts you rewisped or quoted (§4.3); the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
@@ -966,7 +984,10 @@ English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped 
 | Spam / Sybil identities | Social-distance replication, blocking, size caps, per-room connection caps, usefulness eviction; rate limits later |
 | Bogus or oversized images | Only blobs a signed post references are fetched; size checked against the post per chunk, hash checked at the end; 350 KB / 1 MB caps; 100 MB cache for strangers' images |
 | XSS via content | User text only ever rendered as text (React escapes it; no `dangerouslySetInnerHTML`); CSP allows scripts only from the app's origin (inline styles are allowed for Material UI) |
-| DM eavesdropping | End-to-end encryption, hidden recipients |
+| DM eavesdropping | End-to-end encryption, hidden recipients, padded to size buckets (§8) |
+| Passing someone else's DM off as your own | The plaintext's `from` must be the identity whose log the message sits in (§8) |
+| A DM attachment fetched by a stranger | The blob is ciphertext, addressed by the hash of that ciphertext, and the key is inside the sealed payload; relaying one reveals nothing ([MESSAGING.md](MESSAGING.md) §8) |
+| A conversation telling the trackers who talks to whom | The other person's logs are wanted from every peer, but their room is never joined for a conversation (§6, `Rooms#converse`) |
 | Trackers / observers | See IPs, connection metadata and room membership (interest in authors), never content; private-follow option |
 | A relay reading what it carries | It can't: DTLS terminates at the peers, so a relay forwards ciphertext. It does see IP pairs, timing and volume — not topics, so unlike a tracker it can't learn who follows whom. None is shipped: a relay is only ever one the person set themselves (§5) |
 | Device theft | Keys as safe as the browser profile; backup is password-protected; a linked device can be removed from the main device (§3.2) |
@@ -986,7 +1007,19 @@ English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped 
 - A rewisp or quote of a post nobody online holds stays a placeholder.
 - Devices are added and removed only on the main device; if it is lost without a backup, so is the ability to change them (§3.2).
 - Restoring a backup older than the log can fork it if the person posts before the newer messages arrive from peers (§3.1).
-- No forward secrecy for DMs (Double Ratchet later).
+- **No forward secrecy for DMs.** One X25519 key opens every message ever sent to it, and
+  those ciphertexts are replicated to strangers who keep them: a device or a backup
+  password taken today reads the whole history. [MESSAGING.md](MESSAGING.md) stage B
+  (device prekeys, X3DH, Double Ratchet) is the fix; until it ships, every conversation
+  says so.
+- A DM's plaintext is a second copy of private content, in the clear in IndexedDB beside
+  the ciphertext its key opens. It costs nothing in this stage and becomes the only copy
+  in the next one (§8, §9).
+- **DM attachments are not in a backup** (§3.1 collects the images of posts). A restore
+  brings back the messages, because the logs come with it and are read again; the pictures
+  come back only from a peer that still holds them.
+- A DM is a message in its sender's log, so everyone replicating them stores it and can
+  see that *some* private message was sent, when, and roughly how big.
 - IPs are visible to peers by default (inherent to WebRTC). Relay-only mode hides them (§5), but needs a relay of one's own, and the trackers still see the IP and which rooms it joins.
 - WebRTC gathers candidates on every local interface, so a peer can learn the real IP of someone behind a VPN. Relay-only mode is the fix.
 - A shared wisp never gets a preview card in a chat app: those scrapers run no JavaScript, and no server holds the post (§4.4).
@@ -1021,7 +1054,10 @@ Milestones:
 1. Core: crypto, feed format/validation, store, Node tests.
 2. Network: WebRTC wrapper, gossip, BroadcastChannel and manual signaling.
 3. UI: profile, posts, follow, like, people; global tracker swarm.
-4. DMs, block list, backup/restore (backup/restore done, §3.1, including own images).
+4. DMs, block list, backup/restore. Backup/restore done (§3.1, including own images);
+   **DMs done** (§8 and [MESSAGING.md](MESSAGING.md) stage A: conversations, message
+   requests, encrypted attachments, history, the Messages section). The block list and
+   MESSAGING.md's stages B (forward secrecy) and C (groups) are still open.
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT. Relay settings (own TURN, relay-only) done (§5).
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
@@ -1031,7 +1067,9 @@ Milestones:
 11. Links to wisps (§4.4): the share affordance and seeded links that render with no network
     at all, done. Path routing and an indexable seed are the open decision below; the
     publish-to-web export and a QR code are not built.
-12. Later: notifications ("replies to you"), groups, PWA/offline.
+12. Messaging ([MESSAGING.md](MESSAGING.md)): stage A done (§8). Stage B, forward
+    secrecy, and stage C, group chat, are designed and not built.
+13. Later: notifications ("replies to you"), PWA/offline.
 
 ## 14. Open decisions
 

@@ -7,6 +7,7 @@
 import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutlined';
+import MailOutlineIcon from '@mui/icons-material/MailOutlined';
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutlined';
 
@@ -14,6 +15,7 @@ export const NAV_ITEMS = [
   { id: 'home', label: 'nav.home', icon: <HomeOutlinedIcon /> },
   { id: 'everyone', label: 'nav.everyone', icon: <PublicOutlinedIcon /> },
   { id: 'people', label: 'nav.people', icon: <PeopleOutlineIcon /> },
+  { id: 'messages', label: 'nav.messages', icon: <MailOutlineIcon /> },
   { id: 'network', label: 'nav.network', icon: <HubOutlinedIcon /> },
   { id: 'me', label: 'nav.profile', icon: <PersonOutlineIcon /> },
 ];
@@ -22,5 +24,6 @@ export const NAV_ITEMS = [
 export function activeSection(pathname, me) {
   const [section, arg] = pathname.replace(/^\//, '').split('/');
   if (section === 'u') return arg === me ? 'me' : null;
+  if (section === 'messages') return 'messages';
   return NAV_ITEMS.some((item) => item.id === section) ? section : null;
 }

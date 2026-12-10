@@ -6,9 +6,11 @@
 // serves their blobs, and takes orders from the scenario.
 //
 // window.__carol once published: { ready, id, author, posts: { grid, sensitive },
-// zoomHash, peers(), requested, reply(), rewisp(), quote() }.
+// zoomHash, peers(), requested, reply(), rewisp(), quote(), dm(), dms() }.
 
 import { createIdentity } from '../../src/core/identity.js';
+import { payloadOf, sealPayload } from '../../src/core/chat.js';
+import { encKeyOf } from '../../src/core/chats.js';
 import { MemoryBackend } from '../../src/core/memory-backend.js';
 import { Store } from '../../src/core/store.js';
 import { BlobStore } from '../../src/core/blobs.js';
@@ -74,5 +76,26 @@ window.__carol = {
   rewisp: (id, author, on = true) => publish('rewisp', { target: { id, author }, value: on }),
   /** Pass a post on with something of our own. */
   quote: (id, author, text) => publish('post', { text, quote: { id, author } }),
+  /**
+   * Seal a direct message to someone whose profile we hold and publish it in
+   * our own log (docs/MESSAGING.md). The app writes DMs through its interface;
+   * this is the same core code, driven from a script.
+   */
+  dm: async (to, text) => {
+    const enc = encKeyOf(store, to);
+    if (!enc) throw new Error(`no published key for ${to}`);
+    const payload = payloadOf({ from: identity.id, to, text });
+    return publish('dm', await sealPayload({ recipientEnc: enc, ownEnc: identity.encryptionPublicKey, payload }));
+  },
+  /**
+   * Every DM this third party has replicated, as the JSON she holds. She can
+   * read none of them; the scenario checks exactly that.
+   */
+  dms: () =>
+    store
+      .authors()
+      .flatMap((author) => store.entries(author))
+      .filter((entry) => entry.msg.type === 'dm')
+      .map((entry) => JSON.stringify(entry.msg)),
 };
 document.getElementById('out').textContent = `Carol ${identity.id} is online with ${store.size} messages.`;

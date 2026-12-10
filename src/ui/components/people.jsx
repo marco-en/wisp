@@ -5,7 +5,7 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Link from '@mui/material/Link';
 import { shortId } from '../../core/views.js';
-import { useMe } from '../state/services.jsx';
+import { useMe, useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { usePublish } from '../state/actions.js';
 import { useT } from '../i18n/index.jsx';
@@ -37,6 +37,30 @@ export function AuthorLink({ id, name }) {
     <Link component={RouterLink} to={`/u/${id}`} className="author" color="inherit" underline="hover" sx={{ fontWeight: 650 }}>
       <DisplayName name={name} />
     </Link>
+  );
+}
+
+/**
+ * The way into a conversation with someone (docs/MESSAGING.md). A DM is sealed
+ * to the X25519 key they publish in their profile, so without a profile there
+ * is nothing to seal to; the button says so rather than disappearing.
+ */
+export function MessageButton({ author, size = 'medium' }) {
+  const t = useT();
+  const { chats } = useServices();
+  const can = chats.canWriteTo(author);
+  return (
+    <Button
+      component={can ? RouterLink : 'button'}
+      to={can ? `/messages/${author}` : undefined}
+      className="message"
+      size={size}
+      variant="outlined"
+      disabled={!can}
+      title={can ? undefined : t('messages.noKeyShort')}
+    >
+      {t('messages.message')}
+    </Button>
   );
 }
 

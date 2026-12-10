@@ -71,7 +71,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   const appUrl = (profile) =>
     `${base}/?profile=${profile}&lang=en&trackers=${encodeURIComponent(trackerUrl)}`;
 
-  let alice, alice2, alicePhone, bob, carol, daveUi, aliceId;
+  let alice, alice2, alicePhone, bob, carol, daveUi, aliceId, bobId;
   try {
     await step('alice creates a profile and posts', async () => {
       alice = ui(await chrome.openPage(appUrl('alice')));
@@ -862,6 +862,133 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alicePhone.go('#/me');
       await alicePhone.page.waitFor(`document.querySelector('.device-removed')`, { message: 'the phone sees it was removed', timeout: 20_000 });
       await alicePhone.page.close();
+    });
+
+    // Direct messages (docs/MESSAGING.md, stage A). Alice is on her restored
+    // device by now, and Bob follows her, so her message to him is an ordinary
+    // conversation; the request path is Carol's, further down.
+    await step('alice writes bob a private message, and only bob can read it', async () => {
+      await bob.page.bringToFront();
+      await bob.go('#/me');
+      await bob.page.waitFor(`document.querySelector('.full-id')`, { message: "bob's own id" });
+      bobId = await bob.text('.full-id');
+
+      // In from Bob's page, which is where a conversation starts.
+      await alice2.page.bringToFront();
+      await alice2.go(`#/u/${bobId}`);
+      await alice2.page.waitFor(`document.querySelector('.person .message')`, { message: 'the Message button' });
+      await alice2.click('.person .message');
+      await alice2.page.waitFor(`location.hash === '#/messages/' + ${js(bobId)}`, { message: 'the conversation page' });
+      await alice2.page.waitFor(`document.querySelector('.dm-composer textarea')`, { message: 'the message box' });
+
+      // The stage-A notice is there, and says what it has to say.
+      const notice = await alice2.text('.dm-notice');
+      assert.ok(notice?.includes('not yet forward secret'), `the notice names this stage's limit: ${notice}`);
+
+      await alice2.fill('.dm-composer textarea', 'Shall we meet at six?');
+      await alice2.click('.dm-composer .send');
+      await alice2.page.waitFor(`document.querySelector('.dm.mine .dm-text')?.textContent === ${js('Shall we meet at six?')}`, {
+        message: "alice's own message in the thread",
+      });
+      await shot(alice2.page, '16-dm');
+
+      // Nothing of it went into her public feed.
+      await alice2.go('#/home');
+      await alice2.page.waitFor(`document.querySelector('.composer textarea')`, { message: 'home' });
+      const inFeed = await alice2.page.evaluate(
+        `[...document.querySelectorAll('.post-text')].some((el) => el.textContent.includes('meet at six'))`,
+      );
+      assert.equal(inFeed, false, 'a DM is in no feed');
+    });
+
+    await step('a third party replicates the message and can read nothing of it', async () => {
+      // Carol holds every log she meets (open replication, DESIGN.md §7), so
+      // she has the message itself. What she can tell from it is the point.
+      await carol.waitFor(`window.__carol.dms().length >= 1`, { message: 'carol has the DM', timeout: 15_000 });
+      const dms = await carol.evaluate('JSON.stringify(window.__carol.dms())');
+      assert.ok(!dms.includes('meet at six'), 'the text is not in what she holds');
+      assert.ok(!dms.includes(bobId), 'and nor is the recipient');
+      // Sender, nonce, ciphertext and the wrapped keys. Nothing else.
+      const envelope = JSON.parse(JSON.parse(dms)[0]);
+      assert.deepEqual(Object.keys(envelope.body).sort(), ['ct', 'iv', 'keys']);
+      assert.equal(envelope.body.keys.length, 2, 'the reader and the sender');
+    });
+
+    await step('it reaches bob, who reads it and answers', async () => {
+      await bob.page.bringToFront();
+      await bob.go('#/home');
+      // The badge is in whichever navigation this window shows.
+      await bob.page.waitFor(`document.querySelector('.unread')`, { message: 'the unread badge at bob', timeout: 15_000 });
+      await bob.go(`#/messages/${aliceId}`);
+      await bob.page.waitFor(`document.querySelector('.dm.theirs .dm-text')?.textContent === ${js('Shall we meet at six?')}`, {
+        message: "alice's message, decrypted at bob",
+      });
+      // He follows her, so this was never a request.
+      assert.equal(await bob.page.evaluate(`!!document.querySelector('.request-banner')`), false);
+      // Reading it clears the badge.
+      await bob.page.waitFor(`!document.querySelector('.unread')`, { message: 'the badge cleared at bob' });
+
+      await bob.fill('.dm-composer textarea', 'Six works. Usual place.');
+      await bob.click('.dm-composer .send');
+      await bob.page.waitFor(`document.querySelector('.dm.mine .dm-text')?.textContent === ${js('Six works. Usual place.')}`, {
+        message: "bob's answer",
+      });
+
+      await alice2.page.bringToFront();
+      await alice2.go('#/messages');
+      await alice2.page.waitFor(`document.querySelector('.conversations .conversation[data-partner="' + ${js(bobId)} + '"] .preview')`, {
+        message: 'the conversation in the list',
+        timeout: 15_000,
+      });
+      await alice2.click(`.conversations .conversation[data-partner="${bobId}"]`);
+      await alice2.page.waitFor(`document.querySelector('.dm.theirs .dm-text')?.textContent === ${js('Six works. Usual place.')}`, {
+        message: "bob's answer at alice",
+      });
+    });
+
+    await step('a message from someone you do not follow waits as a request', async () => {
+      // Carol writes to Alice with the core alone, no interface involved.
+      const carolId = await carol.evaluate('window.__carol.id');
+      await carol.evaluate(`window.__carol.dm(${js(aliceId)}, 'We have not met, but I liked your post.')`);
+
+      await alice2.page.bringToFront();
+      await alice2.go('#/messages');
+      await alice2.page.waitFor(`document.querySelector('.requests .conversation[data-partner="' + ${js(carolId)} + '"]')`, {
+        message: 'the request at alice',
+        timeout: 15_000,
+      });
+      // A request does not count as unread: it makes no badge.
+      assert.equal(await alice2.page.evaluate(`!!document.querySelector('.unread')`), false);
+
+      await alice2.click(`.requests .conversation[data-partner="${carolId}"]`);
+      await alice2.page.waitFor(`document.querySelector('.request-banner .accept')`, { message: 'the request banner' });
+      await alice2.page.waitFor(
+        `document.querySelector('.dm.theirs .dm-text')?.textContent === ${js('We have not met, but I liked your post.')}`,
+        { message: "carol's message, decrypted" },
+      );
+      await alice2.click('.request-banner .accept');
+      await alice2.page.waitFor(`!document.querySelector('.request-banner')`, { message: 'accepted' });
+      await alice2.go('#/messages');
+      await alice2.page.waitFor(`!document.querySelector('.requests')`, { message: 'no requests left' });
+    });
+
+    await step('a conversation can be removed from this device', async () => {
+      const carolId = await carol.evaluate('window.__carol.id');
+      await alice2.go(`#/messages/${carolId}`);
+      await alice2.page.waitFor(`document.querySelector('.conversation-menu')`, { message: 'the conversation menu' });
+      await alice2.click('.conversation-menu');
+      await alice2.page.waitFor(`document.querySelector('.forget')`, { message: 'the remove item' });
+      await alice2.click('.forget');
+      await alice2.page.waitFor(`document.querySelector('.forget-dialog .forget-confirm')`, { message: 'the confirmation' });
+      await alice2.click('.forget-dialog .forget-confirm');
+      await alice2.page.waitFor(`location.hash === ${js('#/messages')}`, { message: 'back to the list' });
+      // Gone from this device; Bob's conversation is untouched.
+      await alice2.page.waitFor(
+        `!document.querySelector('.conversation[data-partner="' + ${js(carolId)} + '"]') && !!document.querySelector('.conversation[data-partner="' + ${js(bobId)} + '"]')`,
+        { message: "carol's conversation removed, bob's kept" },
+      );
+      // And the sealed message is still in Carol's log, as an append-only log must be.
+      assert.ok((await carol.evaluate('window.__carol.dms().length')) >= 2, 'the messages themselves are still there');
     });
 
     await step('the share menu offers a plain link and one with the wisp in it', async () => {

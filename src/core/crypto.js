@@ -226,6 +226,45 @@ export async function open(privateKey, publicKey, box) {
   return null;
 }
 
+// ---------------------------------------------------------------- content keys
+//
+// A random AES-256-GCM key for bytes whose key travels inside something that
+// is already encrypted: a DM's attachments (docs/MESSAGING.md §8), where the
+// key sits in the sealed payload and the blob itself is ciphertext. The nonce
+// is prepended to the ciphertext, so the blob carries everything but the key.
+
+export const CONTENT_KEY_LENGTH = 43; // 32 bytes as base64url
+const IV_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+
+/** Bytes encryptBytes adds to a plaintext: the nonce in front and the tag at the end. */
+export const ENCRYPTED_OVERHEAD = IV_BYTES + GCM_TAG_BYTES;
+
+export const randomContentKey = () => b64url(randomBytes(32));
+
+function contentKey(key, usages) {
+  if (!isB64url(key, CONTENT_KEY_LENGTH)) throw new Error('malformed content key');
+  return subtle.importKey('raw', fromB64url(key), 'AES-GCM', false, usages);
+}
+
+/** Encrypt bytes under a content key, as one value: nonce ‖ ciphertext. */
+export async function encryptBytes(key, plaintext) {
+  const iv = randomBytes(IV_BYTES);
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, await contentKey(key, ['encrypt']), plaintext);
+  return concatBytes(iv, new Uint8Array(ct));
+}
+
+/** Inverse of encryptBytes. Throws if the key is wrong or a single byte changed. */
+export async function decryptBytes(key, bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length <= ENCRYPTED_OVERHEAD) throw new Error('malformed encrypted data');
+  const plain = await subtle.decrypt(
+    { name: 'AES-GCM', iv: bytes.subarray(0, IV_BYTES) },
+    await contentKey(key, ['decrypt']),
+    bytes.subarray(IV_BYTES),
+  );
+  return new Uint8Array(plain);
+}
+
 // ---------------------------------------------------------------- shared-secret encryption
 
 /**

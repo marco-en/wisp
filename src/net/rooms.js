@@ -19,6 +19,11 @@
 // Rooms are per person (their root id, DESIGN.md §3.2); the logs we ask peers
 // for (`setWanted`) include every device log of the people we want.
 //
+// `converse()` is the one caller that wants logs without a room: a DM arrives
+// in its sender's log, so a conversation has to be replicated, but joining the
+// other person's room would publish the relationship to the trackers
+// (docs/MESSAGING.md §3.1).
+//
 // Events: 'change' when the set of rooms or of wanted authors changes.
 
 import { Emitter } from '../core/emitter.js';
@@ -47,6 +52,7 @@ export class Rooms extends Emitter {
   #enabled;
   #viewing = null; // author whose profile is open
   #shown = new Set(); // logs of referenced posts a page is waiting for
+  #conversing = new Set(); // people we have a conversation with: wanted, never a room
   #refs = null; // { size, authors }: the reference scan, while the store hasn't grown
   #recent = new Map(); // author -> time their on-demand room expires
   #desired = new Map(); // author -> reason ('own' | 'viewing' | 'follow' | 'ref' | 'recent')
@@ -143,6 +149,21 @@ export class Rooms extends Emitter {
     this.update();
   }
 
+  /**
+   * The people we have a conversation with (docs/MESSAGING.md). Their logs are
+   * asked for from every peer, so DMs keep arriving once replication follows
+   * the social graph rather than taking everything (§7.1) — but **no room is
+   * joined for them**, because joining `author:X` tells the trackers that an
+   * IP which does not follow X publicly is very interested in X. That is the
+   * private follow of §6, for exactly the case that needs it.
+   */
+  converse(people) {
+    const next = new Set([...people].filter((author) => isAuthorId(author) && author !== this.#me));
+    if (next.size === this.#conversing.size && [...next].every((author) => this.#conversing.has(author))) return;
+    this.#conversing = next;
+    this.update();
+  }
+
   /** Why we are in `author`'s room: 'own' | 'viewing' | 'follow' | 'ref' | 'recent', 'leaving', or null. */
   reason(author) {
     return this.#desired.get(author) ?? (this.#leaving.has(author) ? 'leaving' : null);
@@ -166,6 +187,8 @@ export class Rooms extends Emitter {
     const people = new Set([this.#me, ...follows.keys()]);
     if (this.#viewing) people.add(this.#viewing);
     for (const author of this.#recent.keys()) people.add(author);
+    // Wanted, so their DMs reach us; not added to `desired`, so no room.
+    for (const author of this.#conversing) people.add(author);
     const wanted = new Set([...people].flatMap((person) => links.logsOf(person)));
     // Referenced logs are asked for by id: a ref names the log, which may be a
     // device log whose person we don't know yet.

@@ -11,6 +11,7 @@ export const messages = {
   'nav.home': 'الرئيسية',
   'nav.everyone': 'الجميع',
   'nav.people': 'الأشخاص',
+  'nav.messages': 'الرسائل',
   'nav.network': 'الشبكة',
   'nav.profile': 'ملفي',
   'nav.sections': 'الأقسام',
@@ -94,6 +95,54 @@ export const messages = {
     many: '{count} متابعاً',
     other: '{count} متابع',
   },
+
+  // --------------------------------------------------------------- messages
+  'messages.message': 'مراسلة',
+  'messages.intro':
+    'الرسائل الخاصة مشفَّرة من الطرف إلى الطرف: لا يقرأها إلا أنتما. مَن تراسله يبقى مخفيًّا، أمّا أنك راسلت فلا.',
+  'messages.empty': 'لا رسائل خاصة بعد. افتح صفحة شخص واختر مراسلة.',
+  'messages.reading': 'جارٍ قراءة ما وصل…',
+  'messages.conversationEmpty': 'لا شيء هنا بعد. اكتب أول رسالة.',
+  'messages.notesToSelf': 'ملاحظاتك',
+  'messages.notesEmpty': 'ملاحظات لنفسك. أجهزتك وحدها تقرأها.',
+  'messages.nothingYet': 'لا شيء بعد',
+  'messages.youSaid': 'أنت: {text}',
+  'messages.imageCount': {
+    zero: 'لا صور',
+    one: 'صورة واحدة',
+    two: 'صورتان',
+    few: '{count} صور',
+    many: '{count} صورة',
+    other: '{count} صورة',
+  },
+  'messages.placeholder': 'اكتب رسالة',
+  'messages.cannotWrite': 'لا يمكنك مراسلة هذا الشخص بعد',
+  'messages.yourMessage': 'رسالتك',
+  'messages.send': 'إرسال',
+  'messages.more': 'المزيد',
+  'messages.viewProfile': 'عرض الملف الشخصي',
+  'messages.openImage': 'افتح {label} بالحجم الكامل',
+  'messages.requests': {
+    zero: 'لا طلبات',
+    one: 'طلب واحد',
+    two: 'طلبان',
+    few: '{count} طلبات',
+    many: '{count} طلبًا',
+    other: '{count} طلب',
+  },
+  'messages.requestNote': 'راسلك شخص لا تتابعه. لا يُحمَّل شيء من محتواه قبل أن تقبل.',
+  'messages.accept': 'قبول',
+  'messages.decline': 'رفض',
+  'messages.declinedNote': 'رفضت هذه المحادثة. لم يُبلَّغ الطرف الآخر بذلك.',
+  'messages.noKeyShort': 'لم ينشر هذا الشخص ملفًا شخصيًّا بعد.',
+  'messages.noKeyNote':
+    'لم ينشر هذا الشخص ملفًا شخصيًّا بعد، فلا يوجد مفتاح للتشفير إليه. ستتمكن من مراسلته بمجرّد وصول ملفه إلى هذا الجهاز.',
+  'messages.encryptionNote':
+    'مشفَّرة من الطرف إلى الطرف، لكن <b>بلا سرّية مستقبلية بعد</b>: مَن يستولي على هذا الجهاز، أو على كلمة سر نسختك الاحتياطية، يقرأ المحادثات كلها. مفاتيح تتغيّر مع كل رسالة قادمة.',
+  'messages.forget': 'إزالة من هذا الجهاز',
+  'messages.forgetTitle': 'إزالة هذه المحادثة؟',
+  'messages.forgetText':
+    'تُزال الرسائل من هذا الجهاز ويتوقّف عن قراءتها. أمّا الرسائل المشفَّرة نفسها فتبقى في السجلّات التي تنتمي إليها — سجلك وسجله — لأن سجلًّا يُضاف إليه فقط لا ينسى. وأجهزتك الأخرى تحتفظ بنسخها.',
 
   'person.tabPosts': 'المنشورات',
   'person.tabReplies': 'الردود',
@@ -554,4 +603,10 @@ export const messages = {
   'errors.image.noPreview': 'لم نتمكّن من إنشاء معاينة لهذه الصورة.',
   'errors.image.stillTooLarge': 'هذه الصورة كبيرة جداً حتى بعد تصغيرها.',
   'errors.image.failed': 'لم نتمكّن من معالجة هذه الصورة.',
+  // كتابة رسالة (src/core/chats.js)
+  'errors.chat.noKey': 'لم ينشر هذا الشخص ملفًا شخصيًّا بعد، فلا يوجد مفتاح للتشفير إليه.',
+  'errors.chat.badPartner': 'هذا المعرّف غير صحيح.',
+  'errors.chat.tooLong': 'هذه الرسالة أطول من أن تُشفَّر دفعة واحدة. أرسل نصًّا أقل، أو صورًا أقل.',
+  'errors.chat.empty': 'لا شيء لإرساله.',
+  'errors.chat.badAttachment': 'لم يمكن تخزين أحد المرفقات.',
 };

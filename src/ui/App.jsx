@@ -6,12 +6,15 @@ import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import { isAuthorId, isMessageId } from '../core/feed.js';
 import { ServicesProvider, useServices } from './state/services.jsx';
 import { ViewsProvider, useViews } from './state/views.jsx';
+import { ChatsProvider } from './state/chats.jsx';
 import { RefsProvider } from './state/refs.jsx';
 import { ToastProvider } from './state/toast.jsx';
 import { AppShell } from './layout/AppShell.jsx';
 import { HomePage } from './pages/HomePage.jsx';
 import { EveryonePage } from './pages/EveryonePage.jsx';
 import { PeoplePage } from './pages/PeoplePage.jsx';
+import { MessagesPage } from './pages/MessagesPage.jsx';
+import { ConversationPage } from './pages/ConversationPage.jsx';
 import { NetworkPage } from './pages/network/NetworkPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 import { PersonPage } from './pages/PersonPage.jsx';
@@ -21,13 +24,15 @@ export function App({ services }) {
   return (
     <ServicesProvider services={services}>
       <ViewsProvider>
-        <RefsProvider>
-          <ToastProvider>
-            <HashRouter>
-              <AppRoutes />
-            </HashRouter>
-          </ToastProvider>
-        </RefsProvider>
+        <ChatsProvider>
+          <RefsProvider>
+            <ToastProvider>
+              <HashRouter>
+                <AppRoutes />
+              </HashRouter>
+            </ToastProvider>
+          </RefsProvider>
+        </ChatsProvider>
       </ViewsProvider>
     </ServicesProvider>
   );
@@ -40,6 +45,8 @@ function AppRoutes() {
         <Route path="home" element={<HomePage />} />
         <Route path="everyone" element={<EveryonePage />} />
         <Route path="people" element={<PeoplePage />} />
+        <Route path="messages" element={<MessagesPage />} />
+        <Route path="messages/:id" element={<ConversationRoute />} />
         <Route path="network" element={<NetworkPage />} />
         <Route path="me" element={<ProfilePage />} />
         <Route path="u/:id" element={<PersonRoute />} />
@@ -59,6 +66,15 @@ function PersonRoute() {
   if (views.personOf(id) !== id) return <Navigate to={`/u/${views.personOf(id)}`} replace />;
   if (id === identity.id) return <ProfilePage />;
   return <PersonPage key={id} author={id} />;
+}
+
+/** #/messages/<id>: a conversation with one person. A device's id redirects to its person. */
+function ConversationRoute() {
+  const { id } = useParams();
+  const views = useViews();
+  if (!isAuthorId(id)) return <Navigate to="/messages" replace />;
+  if (views.personOf(id) !== id) return <Navigate to={`/messages/${views.personOf(id)}`} replace />;
+  return <ConversationPage key={id} partner={id} />;
 }
 
 /** #/p/<author>/<id>: a post and its thread. The author names the log the post lives in (§4.3). */

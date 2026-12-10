@@ -17,6 +17,7 @@ export const messages = {
   'nav.home': 'Home',
   'nav.everyone': 'Everyone',
   'nav.people': 'People',
+  'nav.messages': 'Messages',
   'nav.network': 'Network',
   'nav.profile': 'Profile',
   'nav.sections': 'Sections',
@@ -84,6 +85,40 @@ export const messages = {
   'people.empty': 'Nobody here yet. Connect to peers from the Network section, or follow someone by ID.',
   'people.posts': { one: '{count} post', other: '{count} posts' },
   'people.followers': { one: '{count} follower', other: '{count} followers' },
+
+  // --------------------------------------------------------------- messages
+  'messages.message': 'Message',
+  'messages.intro':
+    'Messages are encrypted end to end: only the two of you can read one. Who you write to is hidden, that you wrote is not.',
+  'messages.empty': 'No messages yet. Open someone’s page and choose Message.',
+  'messages.reading': 'Reading what has arrived…',
+  'messages.conversationEmpty': 'Nothing here yet. Write the first message.',
+  'messages.notesToSelf': 'Your own notes',
+  'messages.notesEmpty': 'Notes to yourself. Only your devices can read these.',
+  'messages.nothingYet': 'Nothing yet',
+  'messages.youSaid': 'You: {text}',
+  'messages.imageCount': { one: '{count} image', other: '{count} images' },
+  'messages.placeholder': 'Write a message',
+  'messages.cannotWrite': 'You can’t write to this person yet',
+  'messages.yourMessage': 'Your message',
+  'messages.send': 'Send',
+  'messages.more': 'More',
+  'messages.viewProfile': 'View profile',
+  'messages.openImage': 'Open {label} full size',
+  'messages.requests': { one: '{count} request', other: '{count} requests' },
+  'messages.requestNote': 'Someone you don’t follow has written to you. Nothing of theirs is loaded until you accept.',
+  'messages.accept': 'Accept',
+  'messages.decline': 'Decline',
+  'messages.declinedNote': 'You declined this conversation. The other person was not told.',
+  'messages.noKeyShort': 'This person has not published a profile yet.',
+  'messages.noKeyNote':
+    'This person has not published a profile yet, so there is no key to encrypt to. You can write to them once their profile reaches this device.',
+  'messages.encryptionNote':
+    'Encrypted end to end, but <b>not yet forward secret</b>: someone who takes this device, or your backup password, can read the whole history. Keys that change with every message are coming.',
+  'messages.forget': 'Remove from this device',
+  'messages.forgetTitle': 'Remove this conversation?',
+  'messages.forgetText':
+    'The messages are removed from this device and this device stops reading them. The encrypted messages themselves stay in the logs they belong to — yours and theirs — because an append-only log cannot forget. Other devices of yours keep their own copies.',
 
   // ----------------------------------------------------------------- person
   'person.tabPosts': 'Posts',
@@ -491,4 +526,11 @@ export const messages = {
   'errors.image.noPreview': 'Could not make a preview of this image.',
   'errors.image.stillTooLarge': 'This image stays too large even at a smaller size.',
   'errors.image.failed': 'Could not process this image.',
+
+  // Writing a message (src/core/chats.js)
+  'errors.chat.noKey': 'This person has not published a profile yet, so there is no key to encrypt to.',
+  'errors.chat.badPartner': 'That is not a valid ID.',
+  'errors.chat.tooLong': 'This message is too long to encrypt in one piece. Send less text, or fewer images.',
+  'errors.chat.empty': 'There is nothing to send.',
+  'errors.chat.badAttachment': 'An attachment could not be stored.',
 };

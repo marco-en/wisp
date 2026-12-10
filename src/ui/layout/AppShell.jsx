@@ -23,6 +23,8 @@ import { StatusDot } from '../components/common.jsx';
 import { UserAvatar } from '../components/UserAvatar.jsx';
 import { ColorModeToggle } from './ColorModeToggle.jsx';
 import { LanguageMenu } from './LanguageMenu.jsx';
+import Badge from '@mui/material/Badge';
+import { useChats } from '../state/chats.jsx';
 import { NAV_ITEMS, activeSection } from './navigation.jsx';
 
 const NAV_WIDTH = 176;
@@ -141,12 +143,25 @@ function SideNav({ active }) {
             data-tab={item.id}
             sx={{ borderRadius: 999, mb: 0.25, '&.Mui-selected': { color: 'primary.main' } }}
           >
-            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>{item.icon}</ListItemIcon>
+            <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>
+              <NavIcon item={item} />
+            </ListItemIcon>
             <ListItemText primary={t(item.label)} slotProps={{ primary: { fontWeight: 550 } }} />
           </ListItemButton>
         ))}
       </List>
     </Box>
+  );
+}
+
+/** A section's icon, carrying the number of unread messages where there are any. */
+function NavIcon({ item }) {
+  const { unreadTotal } = useChats();
+  if (item.id !== 'messages' || !unreadTotal) return item.icon;
+  return (
+    <Badge color="primary" badgeContent={unreadTotal} max={99} className="unread">
+      {item.icon}
+    </Badge>
   );
 }
 
@@ -174,7 +189,7 @@ function BottomNav({ active }) {
             key={item.id}
             value={item.id}
             label={t(item.label)}
-            icon={item.icon}
+            icon={<NavIcon item={item} />}
             component={RouterLink}
             to={`/${item.id}`}
             sx={{ minWidth: 0, px: 0.5 }}

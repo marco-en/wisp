@@ -12,6 +12,7 @@ import { IdbBackend } from './core/idb-backend.js';
 import { loadOrCreateIdentity } from './core/identity.js';
 import { Store } from './core/store.js';
 import { BlobStore } from './core/blobs.js';
+import { Chats } from './core/chats.js';
 import { SeedStore } from './core/seed.js';
 import { createBackupService } from './core/backup.js';
 import { Swarm } from './net/swarm.js';
@@ -83,7 +84,7 @@ function isMetered() {
 }
 
 /**
- * @returns {Promise<{ store, blobs, seeds, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
+ * @returns {Promise<{ store, blobs, seeds, chats, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
  */
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
@@ -142,6 +143,14 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   }
   const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
   const devices = createDeviceService({ backend, store, identity, network });
+  // Conversations (docs/MESSAGING.md): opening the DMs already here, then
+  // following the store. The people we talk to are asked for from every peer
+  // but get no room of their own, so the trackers learn nothing from it.
+  const chats = await new Chats({ backend, store, blobs, identity }).open();
+  media.addSource((hash) => chats.blobRef(hash));
+  const followConversations = () => rooms.converse(chats.partners());
+  chats.on('change', followConversations);
+  followConversations();
   if (settings.internet) network.enableInternet();
   if (settings.local) network.enableLocal();
   // Leaving the page: stop discovery and close every connection, so peers see
@@ -149,6 +158,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // peers' end until WebRTC gives up on them (~15 s).
   window.addEventListener('pagehide', () => {
     trackerBook?.stop(); // saves what it learned
+    chats.stop();
     rooms.stop();
     network.stop();
     swarm.close();
@@ -156,5 +166,5 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // A page restored from the back/forward cache has nothing running: start over.
   window.addEventListener('pageshow', (event) => event.persisted && location.reload());
 
-  return { store, blobs, seeds, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
+  return { store, blobs, seeds, chats, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
 }

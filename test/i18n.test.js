@@ -454,6 +454,7 @@ test('every message renders without leaving a placeholder or a stray tag', () =>
     system: 'Linux',
     label: 'image 1',
     reason: 'the network dropped',
+    text: 'see you there',
     replies: '3 replies',
     messages: '7 posts',
     posts: '7 posts',

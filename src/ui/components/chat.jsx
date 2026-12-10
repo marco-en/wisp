@@ -1,0 +1,326 @@
+// The pieces a conversation is made of: one message, its attachments, and the
+// form that writes the next one (docs/MESSAGING.md, stage A).
+//
+// Attachments are encrypted (chat.js): what peers hold and serve is
+// ciphertext, and the key arrives inside the sealed message. So the blurred
+// placeholder — which travels in the payload, not as a blob — is all there is
+// to look at until the bytes come, exactly as in a post.
+
+import { useRef, useState } from 'react';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
+import CircularProgress from '@mui/material/CircularProgress';
+import IconButton from '@mui/material/IconButton';
+import Link from '@mui/material/Link';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
+import Typography from '@mui/material/Typography';
+import AddPhotoAlternateOutlinedIcon from '@mui/icons-material/AddPhotoAlternateOutlined';
+import CloseIcon from '@mui/icons-material/Close';
+import SendIcon from '@mui/icons-material/Send';
+import { CHAT_LIMITS, encryptImage } from '../../core/chat.js';
+import { randomId } from '../../core/encoding.js';
+import { useServices } from '../state/services.jsx';
+import { useAttachmentUrl } from '../state/chats.jsx';
+import { useToast } from '../state/toast.jsx';
+import { useNearScreen, thumbUrl } from '../state/media.js';
+import { useNow } from '../state/useEmitter.js';
+import { usePersistentState } from '../state/usePersistentState.js';
+import { draftImages, useDraftImages } from '../state/draftImages.js';
+import { useI18n, useT } from '../i18n/index.jsx';
+import { chatMessage, imageMessage } from '../i18n/errors.js';
+import { prepareImage } from '../lib/images.js';
+import { splitLinks } from '../lib/format.js';
+
+const COUNTER_FROM = 500;
+
+/** One message: a bubble on the right if we wrote it, on the left if we did not. */
+export function MessageBubble({ message }) {
+  const { fmt } = useI18n();
+  const now = useNow();
+  const mine = message.outgoing;
+  return (
+    <Box
+      className={mine ? 'dm mine' : 'dm theirs'}
+      data-id={message.id}
+      sx={{ display: 'flex', justifyContent: mine ? 'flex-end' : 'flex-start', mt: 0.75 }}
+    >
+      <Box
+        sx={{
+          maxWidth: { xs: '85%', sm: '70%' },
+          minWidth: 0,
+          px: 1.5,
+          py: 1,
+          borderRadius: 2,
+          borderBottomRightRadius: mine ? 0.5 : 2,
+          borderBottomLeftRadius: mine ? 2 : 0.5,
+          bgcolor: mine ? 'primary.main' : 'action.hover',
+          color: mine ? 'primary.contrastText' : 'text.primary',
+        }}
+      >
+        {message.text && (
+          <Typography className="dm-text" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+            {splitLinks(message.text).map((part, i) =>
+              part.href ? (
+                <Link key={i} href={part.href} target="_blank" rel="noopener noreferrer nofollow ugc" color="inherit">
+                  {part.text}
+                </Link>
+              ) : (
+                part.text
+              ),
+            )}
+          </Typography>
+        )}
+        {message.images.length > 0 && <Attachments images={message.images} />}
+        <Typography
+          variant="caption"
+          className="dm-time"
+          title={fmt.dateTime(message.ts)}
+          sx={{ display: 'block', mt: 0.25, textAlign: 'end', opacity: 0.7 }}
+        >
+          {fmt.timeAgo(Math.min(message.ts, message.receivedAt), now)}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+
+/** A message's attachments, stacked: each is its own picture, at its own shape. */
+function Attachments({ images }) {
+  const [ref, near] = useNearScreen();
+  return (
+    <Stack ref={ref} spacing={0.5} className="dm-images" sx={{ mt: 0.5 }}>
+      {images.map((image) => (
+        <Attachment key={image.hash} image={image} load={near} />
+      ))}
+    </Stack>
+  );
+}
+
+function Attachment({ image, load }) {
+  const t = useT();
+  const { media } = useServices();
+  const { url, status } = useAttachmentUrl(image, { load });
+  const [loaded, setLoaded] = useState(false);
+  const ratio = Math.min(2, Math.max(0.5, image.width / image.height));
+  const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' };
+  return (
+    <Box
+      className="dm-image"
+      data-status={status}
+      sx={{ position: 'relative', aspectRatio: String(ratio), maxHeight: 320, borderRadius: 1.5, overflow: 'hidden', bgcolor: 'action.hover' }}
+    >
+      <Box component="img" src={thumbUrl(image.thumb)} alt="" aria-hidden sx={{ ...fill, filter: 'blur(12px)', transform: 'scale(1.15)' }} />
+      {url && (
+        <ButtonBase
+          component="a"
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t('messages.openImage', { label: image.alt ?? t('images.image') })}
+          sx={{ ...fill, display: 'block' }}
+        >
+          <Box
+            component="img"
+            src={url}
+            alt={image.alt ?? ''}
+            draggable={false}
+            onLoad={() => setLoaded(true)}
+            sx={{ ...fill, opacity: loaded ? 1 : 0, transition: 'opacity 200ms' }}
+          />
+        </ButtonBase>
+      )}
+      {status === 'waiting' && (
+        <Stack direction="row" spacing={0.5} sx={{ position: 'absolute', right: 8, bottom: 8, alignItems: 'center' }}>
+          <Typography component="span" sx={{ px: 0.75, borderRadius: 0.5, bgcolor: 'rgba(0, 0, 0, 0.65)', color: '#fff', fontSize: '0.7rem', fontWeight: 700 }}>
+            {t('common.notAvailableYet')}
+          </Typography>
+          <Button size="small" variant="contained" color="inherit" onClick={() => media.retry(image.hash)} sx={{ minWidth: 0, py: 0, px: 1, fontSize: '0.75rem', color: 'text.primary' }}>
+            {t('common.retry')}
+          </Button>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+/**
+ * The form that writes to a conversation. Images go through the same
+ * preparation as a post's (DESIGN.md §4.2) — resized and stripped of their
+ * metadata on this device — and are then encrypted, one key each, before
+ * anything is stored or sent.
+ */
+export function ChatComposer({ partner, disabled = false }) {
+  const { t, fmt } = useI18n();
+  const { chats } = useServices();
+  const toast = useToast();
+  const draftKey = `dm:${partner}`;
+  const draft = draftImages(draftKey);
+  const [text, setText] = usePersistentState(`draft:${draftKey}`, '');
+  const items = useDraftImages(draftKey);
+  const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef(null);
+
+  const left = CHAT_LIMITS.textLength - text.length;
+  const processing = items.some((item) => item.status === 'processing');
+  const canSend = !busy && !processing && !disabled && (text.trim().length > 0 || items.length > 0);
+
+  const addFiles = (fileList) => {
+    const files = [...fileList];
+    const images = files.filter((file) => file.type.startsWith('image/'));
+    if (images.length < files.length) toast(t('composer.onlyImages'), 'warning');
+    const room = CHAT_LIMITS.images - draft.get().length;
+    if (images.length > room) toast(t('composer.upToImages', { count: CHAT_LIMITS.images }), 'warning');
+    for (const file of images.slice(0, Math.max(0, room))) {
+      const id = randomId(8);
+      draft.add({ id, name: file.name, isGif: file.type === 'image/gif', status: 'processing', prepared: null, previewUrl: null, alt: '' });
+      prepareImage(file).then(
+        (prepared) => {
+          if (!draft.get().some((item) => item.id === id)) return; // removed while it was encoding
+          const previewUrl = URL.createObjectURL(new Blob([prepared.display.bytes], { type: prepared.display.type }));
+          draft.update(id, { status: 'ready', prepared, previewUrl });
+        },
+        (err) => {
+          draft.remove(id);
+          toast(t('composer.imageFailed', { name: file.name || t('composer.unnamedImage'), reason: imageMessage(t, err) }), 'error');
+        },
+      );
+    }
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!canSend) return;
+    setBusy(true);
+    try {
+      const attached = draft.get();
+      const images = [];
+      for (const item of attached) images.push(await encryptImage(item.prepared, item.alt));
+      await chats.send(partner, { text, images });
+      setText('');
+      draft.clear();
+    } catch (err) {
+      toast(chatMessage(t, err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Box
+      component="form"
+      className="dm-composer"
+      onSubmit={submit}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget) && setDragging(false)}
+      onDrop={(event) => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        setDragging(false);
+        addFiles(event.dataTransfer.files);
+      }}
+      sx={{
+        position: 'sticky',
+        bottom: 0,
+        pt: 1,
+        bgcolor: 'background.default',
+        ...(dragging ? { outline: 2, outlineColor: 'primary.main', outlineOffset: 2, borderRadius: 1 } : {}),
+      }}
+    >
+      {items.length > 0 && (
+        <Stack direction="row" spacing={1} className="dm-draft-images" sx={{ mb: 1, flexWrap: 'wrap' }}>
+          {items.map((item) => (
+            <Box
+              key={item.id}
+              className="draft-image"
+              data-status={item.status}
+              sx={{ position: 'relative', width: 72, height: 72, borderRadius: 1, overflow: 'hidden', bgcolor: 'action.hover', border: 1, borderColor: 'divider' }}
+            >
+              {item.previewUrl ? (
+                <Box component="img" src={item.previewUrl} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              ) : (
+                <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+                  <CircularProgress size={20} />
+                </Box>
+              )}
+              <IconButton
+                size="small"
+                className="remove"
+                aria-label={t('composer.removeImage', { label: item.name || t('composer.unnamedImage') })}
+                onClick={() => draft.remove(item.id)}
+                sx={{ position: 'absolute', top: 2, right: 2, p: 0.25, bgcolor: 'rgba(0, 0, 0, 0.6)', color: '#fff', '&:hover': { bgcolor: 'rgba(0, 0, 0, 0.8)' } }}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Box>
+          ))}
+        </Stack>
+      )}
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-end' }}>
+        <Tooltip title={t('composer.addImagesHint')}>
+          <span>
+            <IconButton
+              aria-label={t('composer.addImages')}
+              className="attach"
+              onClick={() => fileInput.current.click()}
+              disabled={disabled || items.length >= CHAT_LIMITS.images}
+            >
+              <AddPhotoAlternateOutlinedIcon />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          className="image-input"
+          onChange={(event) => {
+            addFiles(event.target.files);
+            event.target.value = '';
+          }}
+        />
+        <TextField
+          name="text"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onPaste={(event) => {
+            const files = [...event.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+            if (!files.length) return;
+            event.preventDefault();
+            addFiles(files);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.closest('form').requestSubmit();
+            }
+          }}
+          placeholder={t(disabled ? 'messages.cannotWrite' : 'messages.placeholder')}
+          disabled={disabled}
+          multiline
+          maxRows={6}
+          fullWidth
+          size="small"
+          slotProps={{ htmlInput: { maxLength: CHAT_LIMITS.textLength, 'aria-label': t('messages.yourMessage') } }}
+        />
+        {left < COUNTER_FROM && (
+          <Typography variant="body2" color="warning.main" className="counter" sx={{ pb: 1 }}>
+            {fmt.number(left)}
+          </Typography>
+        )}
+        <IconButton type="submit" className="send" aria-label={t('messages.send')} color="primary" disabled={!canSend}>
+          {busy || processing ? <CircularProgress size={22} /> : <SendIcon />}
+        </IconButton>
+      </Stack>
+    </Box>
+  );
+}
