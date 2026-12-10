@@ -1,11 +1,30 @@
-// Conversations: the service that turns `dm` messages into readable history,
-// and writes new ones (docs/MESSAGING.md, stage A).
+// Conversations: the service that turns `dm` and `chat` messages into readable
+// history, and writes new ones (docs/MESSAGING.md, stages A and B).
+//
+// Two envelopes, one conversation. Which one a message is written in is not a
+// setting: it is what the other side can read.
+//
+//   - **`chat`, the ratcheted frame** (stage B), whenever the person has a
+//     device with a prekey bundle this device can start a session with. Forward
+//     secret and post-compromise secure (§4); the message key is spent on
+//     first use, so the plaintext kept here is the only copy there will ever be.
+//   - **`dm`, the sealed box** (stage A), when they have none. That is what a
+//     client running release 1 looks like — it accepts `chat` and can read
+//     nothing of it (§18) — and it is also §4.2's "first contact when the
+//     sender holds no prekey bundle for the recipient yet". It has no forward
+//     secrecy, and the interface says so (§14).
+//
+// A conversation that began in stage A keeps its sealed history and continues
+// in ratcheted frames: the break §18 describes is in the envelope, not in what
+// the person sees. A `Chats` built with no `sessions` is a release-1 client: it
+// writes sealed boxes and ignores every frame.
 //
 // A DM is a message in the sender's own log (chat.js), so this is the one part
 // of the app that cannot read what it holds until it tries. Every `dm` that
 // reaches this device is opened once, with our X25519 key; the ones that open
 // are ours, the rest belong to conversations between other people and are
-// never tried again.
+// never tried again. A `chat` frame is cheaper: its author names the session it
+// could belong to, and a lookup tag names the message (sessions.js).
 //
 //   - **Opening once.** A trial decryption costs a key agreement per entry in
 //     the box, so repeating it for every DM in the store on every startup
@@ -32,13 +51,29 @@
 import { Emitter } from './emitter.js';
 import { linkDevices } from './devices.js';
 import { followsOf } from './views.js';
-import { MAX_PAYLOAD_BYTES, blobsOf, messageFrom, openPayload, payloadOf, plaintextOf, sealPayload } from './chat.js';
+import {
+  MAX_PAYLOAD_BYTES,
+  blobsOf,
+  framePayloadOf,
+  isFramePayload,
+  messageFrom,
+  openPayload,
+  payloadOf,
+  plaintextOf,
+  sealPayload,
+  unpad,
+} from './chat.js';
+import { fromUtf8 } from './encoding.js';
 import { isAuthorId } from './feed.js';
 
 const SCAN_KEY = 'chatScan';
 const STATE_KEY = 'chatState';
 // Payloads held aside for a device link that may never come (see #tryOpen).
 const MAX_DEFERRED = 64;
+// Frames held aside for the message that would make them readable: the sender
+// device's prekey bundle, or the `device` message saying whose device it is.
+// Bounded, because anyone can write a frame nobody can open (see #holdFrame).
+const MAX_HELD_FRAMES = 64;
 // A burst of incoming messages costs one pass over the logs, not one each.
 const PASS_DELAY_MS = 50;
 
@@ -75,10 +110,14 @@ export class Chats extends Emitter {
   #store;
   #blobs;
   #identity;
+  #sessions;
   #messages = new Map(); // message id -> record
   #deferred = new Map(); // message id -> { entry, payload }: opened, but its log's person isn't known yet
+  #held = new Map(); // message id -> entry: a frame waiting for the keys that would open it
+  #keyNews = false; // a pass saw a `prekeys` or `device` message: the held frames are worth retrying
   #scanned = new Map(); // log -> the seq up to which it has been tried
   #read = new Map(); // partner -> sort time of the newest message read
+  #resets = new Map(); // partner -> when a session with them last re-handshaked (§13)
   #accepted = new Set();
   #declined = new Set();
   #queue = Promise.resolve();
@@ -95,13 +134,21 @@ export class Chats extends Emitter {
    * @param {Store}     options.store
    * @param {BlobStore} options.blobs     attachments, as ciphertext
    * @param {object}    options.identity
+   * @param {Sessions=} options.sessions  stage B's ratchet; without it this is
+   *   a release-1 client: sealed boxes only, every frame ignored.
    */
-  constructor({ backend, store, blobs, identity }) {
+  constructor({ backend, store, blobs, identity, sessions = null }) {
     super();
     this.#backend = backend;
     this.#store = store;
     this.#blobs = blobs;
     this.#identity = identity;
+    this.#sessions = sessions;
+  }
+
+  /** The ratchet, or null on a client that has none. */
+  get sessions() {
+    return this.#sessions;
   }
 
   /** Load what was opened before, open what has arrived since, then follow the store. */
@@ -111,8 +158,12 @@ export class Chats extends Emitter {
     for (const [log, seq] of Object.entries(scan)) if (isAuthorId(log) && Number.isInteger(seq)) this.#scanned.set(log, seq);
     const state = (await this.#backend.getMeta(STATE_KEY)) ?? {};
     for (const [partner, at] of Object.entries(state.read ?? {})) if (isAuthorId(partner)) this.#read.set(partner, Number(at) || 0);
+    for (const [partner, at] of Object.entries(state.resets ?? {})) if (isAuthorId(partner)) this.#resets.set(partner, Number(at) || 0);
     for (const partner of state.accepted ?? []) if (isAuthorId(partner)) this.#accepted.add(partner);
     for (const partner of state.declined ?? []) if (isAuthorId(partner)) this.#declined.add(partner);
+    // A handshake that does not continue the old chain is reported, not hidden:
+    // it is what a restore or a reinstall looks like from this side (§13).
+    this.#sessions?.on('reset', (remote) => this.#noteReset(remote));
 
     // Through the queue, not directly: a message can arrive while the first
     // pass runs, and two passes at once would open the same entry twice.
@@ -159,6 +210,11 @@ export class Chats extends Emitter {
         last: messages[messages.length - 1],
         unread,
         state: this.#stateOf(partner, messages, follows),
+        // What the next message will be written in, and whether any of the
+        // history is in the envelope that has no forward secrecy (§14).
+        encryption: this.#envelopeFor(partner),
+        legacy: messages.some((message) => message.kind !== 'ratchet'),
+        resetAt: this.#resets.get(partner) ?? null,
       });
     }
     conversations.sort((a, b) => timeOf(b.last) - timeOf(a.last));
@@ -182,6 +238,9 @@ export class Chats extends Emitter {
         last: null,
         unread: 0,
         state: 'open',
+        encryption: this.#envelopeFor(partner),
+        legacy: false,
+        resetAt: this.#resets.get(partner) ?? null,
       }
     );
   }
@@ -209,9 +268,18 @@ export class Chats extends Emitter {
     return this.#refs.get(hash) ?? null;
   }
 
-  /** Whether someone can be written to at all: a DM needs the key from their profile. */
+  /**
+   * Whether someone can be written to at all: a ratcheted frame needs a prekey
+   * bundle from one of their devices, a sealed box the key from their profile.
+   * Either is enough, and which one is used is #envelopeFor's answer.
+   */
   canWriteTo(partner) {
-    return Boolean(encKeyOf(this.#store, partner));
+    return this.#envelopeFor(partner) === 'ratchet' || Boolean(encKeyOf(this.#store, partner));
+  }
+
+  /** 'ratchet' if the next message to `partner` can be a frame, else 'sealed'. */
+  #envelopeFor(partner) {
+    return this.#sessions?.canReach(partner) ? 'ratchet' : 'sealed';
   }
 
   // ------------------------------------------------------------ writes
@@ -223,11 +291,13 @@ export class Chats extends Emitter {
    */
   async send(partner, { text = '', images = [] } = {}) {
     if (!isAuthorId(partner)) throw new ChatError('not a person', 'chat.badPartner');
-    const recipientEnc = encKeyOf(this.#store, partner);
-    if (!recipientEnc) throw new ChatError('no published encryption key', 'chat.noKey');
+    const ratchet = this.#envelopeFor(partner) === 'ratchet';
+    const recipientEnc = ratchet ? null : encKeyOf(this.#store, partner);
+    if (!ratchet && !recipientEnc) throw new ChatError('no published encryption key', 'chat.noKey');
+    const fields = { from: this.#identity.id, to: partner, text, images: images.map((image) => image.entry) };
     let payload;
     try {
-      payload = payloadOf({ from: this.#identity.id, to: partner, text, images: images.map((image) => image.entry) });
+      payload = ratchet ? framePayloadOf(fields) : payloadOf(fields);
     } catch {
       throw new ChatError('nothing to send', 'chat.empty');
     }
@@ -237,8 +307,27 @@ export class Chats extends Emitter {
     for (const blob of images.flatMap((image) => image.blobs)) {
       if (!(await this.#blobs.put(blob.hash, blob.bytes))) throw new ChatError('an attachment did not match its hash', 'chat.badAttachment');
     }
-    const body = await sealPayload({ recipientEnc, ownEnc: this.#identity.encryptionPublicKey, payload });
-    const entry = await this.#store.publish(this.#identity, 'dm', body);
+    let type = 'dm';
+    let body;
+    if (ratchet) {
+      body = await this.#sessions.seal(partner, plaintextOf(payload));
+      // Their last device was removed, or its bundle expired, between the
+      // decision above and here. Nothing has been published, so say so.
+      if (!body) throw new ChatError('no device to encrypt to', 'chat.noDevice');
+      type = 'chat';
+    } else {
+      body = await sealPayload({ recipientEnc, ownEnc: this.#identity.encryptionPublicKey, payload });
+    }
+    const entry = await this.#store.publish(this.#identity, type, body);
+    if (ratchet) {
+      // A frame is addressed to the other devices in the conversation and
+      // never to the one that wrote it: there is no session with oneself, and
+      // a message key is spent when it is used. So the sender's own copy is
+      // kept here and now — this is the only moment it exists in the clear.
+      const message = messageFrom({ entry, payload, personOf: () => this.#identity.id, me: this.#identity.id });
+      this.#messages.set(entry.id, message);
+      this.#dirty.add(entry.id);
+    }
     // Publishing emitted 'message', which scheduled a pass; wait for it, so
     // the caller sees the conversation it just wrote to.
     await this.#schedule();
@@ -286,9 +375,74 @@ export class Chats extends Emitter {
     if (!ids.length) return;
     for (const id of ids) this.#messages.delete(id);
     this.#read.delete(partner);
+    this.#resets.delete(partner);
     await this.#backend.deleteChatMessages(ids);
     await this.#saveState();
     this.#invalidate();
+  }
+
+  /**
+   * The history a backup carries (§9): the plaintext of every message this
+   * device has opened, and the local state around it.
+   *
+   * From stage B on this is the only copy there is — a spent message key cannot
+   * read its frame again, by us or by anyone — so the backup is the only thing
+   * between a conversation and a lost browser profile. What it must *not* carry
+   * is live ratchet state: restoring a snapshot of a ratchet would mean sending
+   * under keys the live device has already spent, so sessions are left out and
+   * re-handshake, which §13 reports as a session reset.
+   */
+  exportHistory() {
+    return {
+      messages: [...this.#messages.values()],
+      state: {
+        read: Object.fromEntries(this.#read),
+        resets: Object.fromEntries(this.#resets),
+        accepted: [...this.#accepted],
+        declined: [...this.#declined],
+      },
+    };
+  }
+
+  /** Every attachment the history names, by the hash of its ciphertext: what a backup stores. */
+  attachmentHashes() {
+    const hashes = new Set();
+    for (const message of this.#messages.values()) for (const version of blobsOf(message)) hashes.add(version.hash);
+    return [...hashes];
+  }
+
+  /**
+   * Merge a backup's history into this device's: a message this device already
+   * holds is left alone, read marks keep the later of the two, and the accepted
+   * and declined lists are unioned with declining winning, as the safer half.
+   *
+   * @returns {Promise<number>} messages added.
+   */
+  async importHistory(history) {
+    const records = (history?.messages ?? []).filter(isChatRecord);
+    const added = [];
+    for (const record of records) {
+      if (this.#messages.has(record.id)) continue;
+      this.#messages.set(record.id, record);
+      added.push(record);
+    }
+    if (added.length) await this.#backend.putChatMessages(added);
+    const state = history?.state ?? {};
+    for (const [partner, at] of Object.entries(state.read ?? {})) {
+      if (isAuthorId(partner)) this.#read.set(partner, Math.max(this.#read.get(partner) ?? 0, Number(at) || 0));
+    }
+    for (const [partner, at] of Object.entries(state.resets ?? {})) {
+      if (isAuthorId(partner)) this.#resets.set(partner, Math.max(this.#resets.get(partner) ?? 0, Number(at) || 0));
+    }
+    for (const partner of state.accepted ?? []) if (isAuthorId(partner) && !this.#declined.has(partner)) this.#accepted.add(partner);
+    for (const partner of state.declined ?? []) {
+      if (!isAuthorId(partner)) continue;
+      this.#declined.add(partner);
+      this.#accepted.delete(partner);
+    }
+    await this.#saveState();
+    this.#invalidate();
+    return added.length;
   }
 
   // ------------------------------------------------------------ internals
@@ -322,7 +476,7 @@ export class Chats extends Emitter {
     return this.#queue;
   }
 
-  /** Open every `dm` not tried yet, then write what came of it. */
+  /** Open every `dm` and `chat` not tried yet, then write what came of it. */
   async #run() {
     const links = linkDevices(this.#store);
     const personOf = links.rootOf;
@@ -332,12 +486,30 @@ export class Chats extends Emitter {
       const latest = this.#store.latest(log);
       if (!latest || latest.seq <= from) continue;
       for (const entry of this.#store.entries(log, from)) {
-        if (entry.msg.type !== 'dm') continue;
-        if (await this.#tryOpen(entry, personOf)) changed = true;
+        if (entry.msg.type === 'dm') {
+          if (await this.#tryOpen(entry, personOf)) changed = true;
+        } else if (entry.msg.type === 'chat' && this.#sessions) {
+          if (await this.#tryFrame(entry, personOf)) changed = true;
+        } else if (entry.msg.type === 'prekeys' || entry.msg.type === 'device') {
+          // What a held frame is waiting for (see #holdFrame).
+          this.#keyNews = true;
+        }
       }
       this.#scanned.set(log, latest.seq);
       changed = true; // the marker moved, even if nothing opened
     }
+
+    // A bundle or a device link has arrived, so a frame we could not place may
+    // be placeable now. Device links are read again: the store can have grown
+    // while this pass ran.
+    if (this.#keyNews && this.#held.size) {
+      this.#keyNews = false;
+      const again = [...this.#held.values()];
+      this.#held.clear();
+      const fresh = linkDevices(this.#store).rootOf;
+      for (const entry of again) if (await this.#tryFrame(entry, fresh)) changed = true;
+    }
+
     // A device link may have arrived since: re-check what was held aside. The
     // payload is already open, so this costs nothing but the check.
     for (const [id, held] of this.#deferred) {
@@ -370,6 +542,74 @@ export class Chats extends Emitter {
     return false;
   }
 
+  /**
+   * Try to open one `chat` frame. True if it changed anything.
+   *
+   * A frame we wrote ourselves is skipped: its plaintext was kept when it was
+   * written, because a sender is not among its own recipients (see send()).
+   */
+  async #tryFrame(entry, personOf) {
+    if (this.#messages.has(entry.id) || this.#deferred.has(entry.id)) return false;
+    const author = entry.msg.author;
+    if (author === this.#identity.author) return false;
+    const person = personOf(author);
+    let result;
+    try {
+      result = await this.#sessions.openFrame(entry, { author, person });
+    } catch (err) {
+      console.warn('opening a frame failed', err);
+      return false;
+    }
+    if (result.status !== 'opened') {
+      this.#holdFrame(entry);
+      return false;
+    }
+    let payload;
+    try {
+      payload = JSON.parse(fromUtf8(unpad(result.plaintext)));
+    } catch {
+      return false; // it opened and holds something that is not a payload
+    }
+    if (!isFramePayload(payload)) return false;
+    const message = messageFrom({ entry, payload, personOf, me: this.#identity.id });
+    if (message) {
+      this.#messages.set(entry.id, message);
+      this.#dirty.add(entry.id);
+      return true;
+    }
+    // It opened, but `from` is not the person this log is known to belong to.
+    // The message key is spent — single use is the point — so what is held
+    // aside is the payload, as for a sealed message.
+    if (this.#deferred.size < MAX_DEFERRED) this.#deferred.set(entry.id, { entry, payload });
+    return false;
+  }
+
+  /**
+   * Keep a frame that did not open, in case a later message explains it: the
+   * sender device's prekey bundle, without which no session can be answered,
+   * or the `device` message that says whose device wrote it, without which the
+   * session's additional data cannot be built (sessions.js).
+   *
+   * Only a frame whose author has published a bundle is worth keeping, and only
+   * `MAX_HELD_FRAMES` of them, oldest dropped first: anyone can write a frame
+   * nobody can open. Held frames live in memory, like the deferred payloads
+   * above, so a restart gives up on them — the scan has passed them by then.
+   */
+  #holdFrame(entry) {
+    if (this.#held.has(entry.id)) return;
+    if (!this.#store.entries(entry.msg.author).some(({ msg }) => msg.type === 'prekeys')) return;
+    if (this.#held.size >= MAX_HELD_FRAMES) this.#held.delete(this.#held.keys().next().value);
+    this.#held.set(entry.id, entry);
+  }
+
+  /** A session with one of someone's devices re-handshaked: show it, with the date (§13). */
+  #noteReset(remote) {
+    const person = linkDevices(this.#store).rootOf(remote);
+    this.#resets.set(person, Date.now());
+    this.#saveState();
+    this.#invalidate();
+  }
+
   async #persist() {
     const records = [...this.#dirty].map((id) => this.#messages.get(id)).filter(Boolean);
     this.#dirty.clear();
@@ -382,6 +622,7 @@ export class Chats extends Emitter {
     return this.#backend
       .setMeta(STATE_KEY, {
         read: Object.fromEntries(this.#read),
+        resets: Object.fromEntries(this.#resets),
         accepted: [...this.#accepted],
         declined: [...this.#declined],
       })
@@ -393,6 +634,27 @@ export class Chats extends Emitter {
     this.#refs = null;
     this.emit('change');
   }
+}
+
+/**
+ * A message record as this service writes one. Checked when it comes back from
+ * a backup, which is a file the person chose and a password they typed, but not
+ * therefore a file this code wrote.
+ */
+function isChatRecord(record) {
+  return (
+    record !== null &&
+    typeof record === 'object' &&
+    isAuthorId(record.partner) &&
+    isAuthorId(record.author) &&
+    typeof record.id === 'string' &&
+    typeof record.outgoing === 'boolean' &&
+    Number.isSafeInteger(record.ts) &&
+    Number.isSafeInteger(record.receivedAt) &&
+    (record.text === null || typeof record.text === 'string') &&
+    Array.isArray(record.images) &&
+    (record.kind === 'sealed' || record.kind === 'ratchet')
+  );
 }
 
 /** Bytes a payload takes once padded: what decides whether it can be sealed. */

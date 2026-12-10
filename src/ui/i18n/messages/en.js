@@ -114,11 +114,15 @@ export const messages = {
   'messages.noKeyNote':
     'This person has not published a profile yet, so there is no key to encrypt to. You can write to them once their profile reaches this device.',
   'messages.encryptionNote':
-    'Encrypted end to end, but <b>not yet forward secret</b>: someone who takes this device, or your backup password, can read the whole history. Keys that change with every message are coming.',
+    'Encrypted end to end, but <b>not forward secret</b>: this person’s devices have published no per-message keys, so these messages are sealed to one key that opens all of them. Someone who takes this device, or your backup password, can read the whole history.',
+  'messages.ratchetNote':
+    'From here on this conversation uses a key that changes with every message, so a device taken later cannot read what was said before. <b>Earlier messages are not protected that way</b>: they were sealed to one long-lived key.',
+  'messages.sessionResetNote':
+    'The encrypted session with this person was set up again on {date}. That is what a restore or a reinstall on their side looks like; by itself it is not a sign of anything wrong.',
   'messages.forget': 'Remove from this device',
   'messages.forgetTitle': 'Remove this conversation?',
   'messages.forgetText':
-    'The messages are removed from this device and this device stops reading them. The encrypted messages themselves stay in the logs they belong to — yours and theirs — because an append-only log cannot forget. Other devices of yours keep their own copies.',
+    'The messages are removed from this device, which stops reading them. A message that arrived in a ratcheted frame can never be read again, by anyone: the key that opened it was spent on first use. Older sealed messages stay in the logs they belong to — yours and theirs — because an append-only log cannot forget. Other devices of yours keep their own copies.',
 
   // ----------------------------------------------------------------- person
   'person.tabPosts': 'Posts',
@@ -344,7 +348,7 @@ export const messages = {
   'backup.onMainDevice':
     'Backups are made on your main device, which holds your main key. A backup holds what you posted from every device.',
   'backup.intro':
-    'A backup file holds your keys, your posts, likes and follows, and your images, encrypted with a password you choose. Use it to get your identity back if this browser’s data is lost, or to move it to another device.',
+    'A backup file holds your keys, your posts, likes and follows, and your images, encrypted with a password you choose. Use it to get your identity back if this browser’s data is lost, or to move it to another device. Your conversations are in it too, and from now on this file is the only copy of them: a message is read once, and the keys that opened it are gone.',
   'backup.none': 'No backup yet. If this browser’s data is lost, so is your identity.',
   'backup.outOfDate': 'Last backup: {date}. You have posted, liked or followed since, so it is out of date.',
   'backup.upToDate': 'Last backup: {date}. It is up to date.',
@@ -529,6 +533,7 @@ export const messages = {
 
   // Writing a message (src/core/chats.js)
   'errors.chat.noKey': 'This person has not published a profile yet, so there is no key to encrypt to.',
+  'errors.chat.noDevice': 'This person has no device that can take an encrypted message right now.',
   'errors.chat.badPartner': 'That is not a valid ID.',
   'errors.chat.tooLong': 'This message is too long to encrypt in one piece. Send less text, or fewer images.',
   'errors.chat.empty': 'There is nothing to send.',

@@ -58,7 +58,7 @@ test('a backup restores the identity, its log and its images on another device',
   const phone = await device();
   assert.notEqual(phone.identity.id, alice.identity.id);
   const result = await restoreBackup(opened, phone);
-  assert.deepEqual(result, { added: 4, images: 2 });
+  assert.deepEqual(result, { added: 4, images: 2, messages: 0 });
 
   // After the reload: the restored identity, with the log and images.
   const restored = await loadOrCreateIdentity(phone.backend);
@@ -138,7 +138,7 @@ test('restoring over the same identity only adds what is missing', async () => {
   const alice = await aliceDevice();
   const opened = await openBackup((await backupOf(alice)).bytes, PASSWORD);
   await alice.store.publish(alice.identity, 'post', { text: 'after the backup' });
-  assert.deepEqual(await restoreBackup(opened, alice), { added: 0, images: 2 });
+  assert.deepEqual(await restoreBackup(opened, alice), { added: 0, images: 2, messages: 0 });
   assert.equal(alice.store.latest(alice.identity.id).seq, 5);
 });
 
@@ -147,15 +147,15 @@ test('the service remembers the last backup', async () => {
   const service = await createBackupService({ ...alice, iterations: FAST });
   assert.equal(service.last, null);
   const made = await service.create(PASSWORD);
-  assert.deepEqual(service.last, { at: made.createdAt, seq: 4 });
+  assert.deepEqual(service.last, { at: made.createdAt, seq: 4, authored: 4 });
   const reopened = await createBackupService({ ...alice, iterations: FAST });
-  assert.deepEqual(reopened.last, { at: made.createdAt, seq: 4 });
+  assert.deepEqual(reopened.last, { at: made.createdAt, seq: 4, authored: 4 });
 
   // Restored elsewhere, the backup counts as that browser's last one.
   const phone = await device();
   const phoneService = await createBackupService({ ...phone, iterations: FAST });
   await phoneService.restore(await phoneService.open(made.bytes, PASSWORD));
-  assert.deepEqual(phoneService.last, { at: made.createdAt, seq: 4 });
+  assert.deepEqual(phoneService.last, { at: made.createdAt, seq: 4, authored: 4 });
 });
 
 test('a backup holds the logs of linked devices; a linked device makes none', async () => {

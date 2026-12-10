@@ -864,9 +864,14 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alicePhone.page.close();
     });
 
-    // Direct messages (docs/MESSAGING.md, stage A). Alice is on her restored
-    // device by now, and Bob follows her, so her message to him is an ordinary
-    // conversation; the request path is Carol's, further down.
+    // Direct messages (docs/MESSAGING.md, stages A and B). Alice is on her
+    // restored device by now, and Bob follows her, so her message to him is an
+    // ordinary conversation; the request path is Carol's, further down.
+    //
+    // Everyone here runs release 2, so everyone has published a prekey bundle
+    // and these are ratcheted frames, not sealed boxes. The two things that
+    // proves are in this step: the conversation shows no forward-secrecy
+    // warning, and what a third party ends up holding is a `chat` body.
     await step('alice writes bob a private message, and only bob can read it', async () => {
       await bob.page.bringToFront();
       await bob.go('#/me');
@@ -881,9 +886,9 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alice2.page.waitFor(`location.hash === '#/messages/' + ${js(bobId)}`, { message: 'the conversation page' });
       await alice2.page.waitFor(`document.querySelector('.dm-composer textarea')`, { message: 'the message box' });
 
-      // The stage-A notice is there, and says what it has to say.
-      const notice = await alice2.text('.dm-notice');
-      assert.ok(notice?.includes('not yet forward secret'), `the notice names this stage's limit: ${notice}`);
+      // Bob has published a bundle, so the next message is a ratcheted frame
+      // and there is no "not forward secret" warning to show.
+      assert.equal(await alice2.page.evaluate(`!!document.querySelector('.dm-notice')`), false, 'no forward-secrecy warning');
 
       await alice2.fill('.dm-composer textarea', 'Shall we meet at six?');
       await alice2.click('.dm-composer .send');
@@ -908,10 +913,12 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       const dms = await carol.evaluate('JSON.stringify(window.__carol.dms())');
       assert.ok(!dms.includes('meet at six'), 'the text is not in what she holds');
       assert.ok(!dms.includes(bobId), 'and nor is the recipient');
-      // Sender, nonce, ciphertext and the wrapped keys. Nothing else.
-      const envelope = JSON.parse(JSON.parse(dms)[0]);
-      assert.deepEqual(Object.keys(envelope.body).sort(), ['ct', 'iv', 'keys']);
-      assert.equal(envelope.body.keys.length, 2, 'the reader and the sender');
+      // A key entry and the payload. Nothing else: no recipient, no sizes, no
+      // key she could ever try, and a different lookup tag on every frame.
+      const envelope = JSON.parse(JSON.parse(dms).find((msg) => JSON.parse(msg).type === 'chat'));
+      assert.deepEqual(Object.keys(envelope.body).sort(), ['c', 'k']);
+      assert.equal(envelope.body.k.length, 1, "one device of bob's, and none other of alice's");
+      assert.deepEqual(Object.keys(envelope.body.k[0]).sort(), ['h', 't', 'w']);
     });
 
     await step('it reaches bob, who reads it and answers', async () => {
@@ -987,7 +994,9 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
         `!document.querySelector('.conversation[data-partner="' + ${js(carolId)} + '"]') && !!document.querySelector('.conversation[data-partner="' + ${js(bobId)} + '"]')`,
         { message: "carol's conversation removed, bob's kept" },
       );
-      // And the sealed message is still in Carol's log, as an append-only log must be.
+      // The frames themselves are still in the logs, as an append-only log
+      // must leave them — and the ones Alice read are noise to everyone now,
+      // her included, because their keys were spent (docs/MESSAGING.md §10).
       assert.ok((await carol.evaluate('window.__carol.dms().length')) >= 2, 'the messages themselves are still there');
     });
 

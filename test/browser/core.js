@@ -8,6 +8,8 @@ import { createIdentity, loadOrCreateIdentity } from '../../src/core/identity.js
 import { IdbBackend } from '../../src/core/idb-backend.js';
 import { Store } from '../../src/core/store.js';
 import { BlobStore } from '../../src/core/blobs.js';
+import { Chats } from '../../src/core/chats.js';
+import { Sessions } from '../../src/core/sessions.js';
 import { makePostImage } from './images.js';
 
 function deleteDatabase(name) {
@@ -108,6 +110,76 @@ test('IdbBackend keeps strands apart from the logs it replicates', async () => {
     await reopened.deleteStrand(strand.id);
     assertEqual(await reopened.loadStrands(), [], 'a conversation left takes its strand with it');
     reopened.close();
+  });
+});
+
+test('a ratcheted conversation survives closing the browser', async () => {
+  // The point of keeping ratchet state as plain JSON (src/core/ratchet.js) is
+  // that it goes through IndexedDB and comes back: a conversation that did not
+  // survive a reload would be a conversation that re-handshakes on every
+  // visit. This is the one test that puts real sessions through a real
+  // database, and it checks the half the Node tests cannot — that what
+  // structuredClone writes is what the next session reads.
+  await withDatabase(async (name) => {
+    await withDatabase(async (otherName) => {
+      const open = async (dbName, identity) => {
+        const backend = new IdbBackend(dbName);
+        await backend.open();
+        const store = new Store(backend);
+        await store.open();
+        const blobs = await new BlobStore(backend).open();
+        const sessions = await new Sessions({ backend, store, identity }).open();
+        const chats = await new Chats({ backend, store, blobs, identity, sessions }).open();
+        return { backend, store, blobs, sessions, chats, identity };
+      };
+      const deliver = (from, to) =>
+        to.store.ingestMany(from.store.authors().flatMap((a) => from.store.entries(a).map((e) => e.msg)));
+      const settle = async (fn, what) => {
+        for (let i = 0; i < 400; i++) {
+          if (fn()) return;
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        throw new Error(`timed out waiting for ${what}`);
+      };
+
+      const aliceKeys = await createIdentity();
+      const bobKeys = await createIdentity();
+      let alice = await open(name, aliceKeys);
+      let bob = await open(otherName, bobKeys);
+      await alice.store.publish(aliceKeys, 'profile', { name: 'Alice', enc: aliceKeys.encryptionPublicKey });
+      await bob.store.publish(bobKeys, 'profile', { name: 'Bob', enc: bobKeys.encryptionPublicKey });
+      await deliver(alice, bob);
+      await deliver(bob, alice);
+
+      const entry = await alice.chats.send(bobKeys.id, { text: 'through a real database' });
+      assertEqual(entry.msg.type, 'chat', 'a ratcheted frame');
+      await deliver(alice, bob);
+      await settle(() => bob.chats.conversation(aliceKeys.id).messages.length === 1, 'the frame at Bob');
+
+      // Both close the tab. The sessions are in IndexedDB and nowhere else.
+      alice.chats.stop();
+      bob.chats.stop();
+      alice.backend.close();
+      bob.backend.close();
+      alice = await open(name, aliceKeys);
+      bob = await open(otherName, bobKeys);
+      assert((await bob.backend.loadChatSessions()).length > 0, 'the session was stored');
+      assertEqual(bob.chats.conversation(aliceKeys.id).messages.length, 1, 'and the history with it');
+
+      // And the conversation carries on from where the ratchet left off.
+      await bob.chats.send(aliceKeys.id, { text: 'and back again' });
+      await deliver(bob, alice);
+      await settle(() => alice.chats.conversation(bobKeys.id).messages.length === 2, 'the answer at Alice');
+      assertEqual(
+        alice.chats.conversation(bobKeys.id).messages.map((m) => m.text),
+        ['through a real database', 'and back again'],
+        'both messages, in order',
+      );
+      alice.chats.stop();
+      bob.chats.stop();
+      alice.backend.close();
+      bob.backend.close();
+    });
   });
 });
 

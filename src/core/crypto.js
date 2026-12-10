@@ -226,6 +226,59 @@ export async function open(privateKey, publicKey, box) {
   return null;
 }
 
+// ---------------------------------------------------------------- ratchet primitives
+//
+// What a Double Ratchet needs beyond the sealed box above (docs/MESSAGING.md
+// §4): raw X25519 agreements, HKDF, HMAC and AES-GCM with additional data, all
+// over bytes rather than CryptoKey objects, because ratchet state is stored and
+// reloaded rather than held open. Every value crossing the boundary is
+// base64url or Uint8Array; nothing here keeps a key alive.
+
+/** A fresh X25519 keypair as { d, x } base64url halves, as in a JWK. */
+export async function generateX25519() {
+  return exportHalves((await subtle.generateKey(X25519, true, ['deriveBits'])).privateKey);
+}
+
+const x25519Private = (half) => {
+  checkHalves(half);
+  return subtle.importKey('jwk', jwk('X25519', half, true), X25519, false, ['deriveBits']);
+};
+
+/** The X25519 agreement between our private half ({ d, x }) and their public key: 32 bytes. */
+export async function agree(ourHalf, theirPublicKey) {
+  if (!isB64url(theirPublicKey, PUBLIC_KEY_LENGTH)) throw new Error('malformed public key');
+  const theirs = await subtle.importKey('raw', fromB64url(theirPublicKey), X25519, false, []);
+  return new Uint8Array(await subtle.deriveBits({ name: 'X25519', public: theirs }, await x25519Private(ourHalf), 256));
+}
+
+/** HKDF-SHA256 as raw bytes: the only key schedule the ratchet uses. */
+export async function hkdf(ikm, salt, info, bytes) {
+  const base = await subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, base, bytes * 8));
+}
+
+/** HMAC-SHA256 over `bytes` with a raw key: the symmetric ratchet's step. */
+export async function hmacSha256(keyBytes, bytes) {
+  const key = await subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await subtle.sign('HMAC', key, bytes));
+}
+
+/**
+ * AES-256-GCM with additional authenticated data, under a raw 32-byte key.
+ * Nonces are derived, never random (docs/MESSAGING.md §4.4), so there is no
+ * nonce to carry and no way to reuse one.
+ */
+export async function gcmEncrypt(keyBytes, nonce, plaintext, additionalData) {
+  const key = await subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt']);
+  return new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData }, key, plaintext));
+}
+
+/** Inverse of gcmEncrypt. Throws if the key, the nonce or the additional data is wrong. */
+export async function gcmDecrypt(keyBytes, nonce, ciphertext, additionalData) {
+  const key = await subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+  return new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData }, key, ciphertext));
+}
+
 // ---------------------------------------------------------------- content keys
 //
 // A random AES-256-GCM key for bytes whose key travels inside something that

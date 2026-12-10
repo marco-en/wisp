@@ -103,11 +103,15 @@ export const messages = {
   'messages.noKeyNote':
     'Cette personne n’a pas encore publié de profil : il n’y a donc aucune clé pour chiffrer. Vous pourrez lui écrire dès que son profil parviendra à cet appareil.',
   'messages.encryptionNote':
-    'Chiffré de bout en bout, mais <b>pas encore à confidentialité persistante</b> : qui s’emparerait de cet appareil, ou du mot de passe de votre sauvegarde, pourrait lire tout l’historique. Des clés qui changent à chaque message viendront.',
+    'Chiffré de bout en bout, mais <b>sans confidentialité persistante</b> : les appareils de cette personne n’ont publié aucune clé par message, donc ces messages sont scellés avec une seule clé qui ouvre tout. Qui s’emparerait de cet appareil, ou du mot de passe de votre sauvegarde, pourrait lire tout l’historique.',
+  'messages.ratchetNote':
+    'À partir de maintenant, cette conversation utilise une clé qui change à chaque message : un appareil saisi plus tard ne peut pas lire ce qui a été dit avant. <b>Les messages antérieurs ne sont pas protégés ainsi</b> : ils ont été scellés avec une seule clé de longue durée.',
+  'messages.sessionResetNote':
+    'La session chiffrée avec cette personne a été rétablie le {date}. C’est à cela que ressemble une restauration ou une réinstallation de leur côté ; en soi, ce n’est pas le signe d’un problème.',
   'messages.forget': 'Retirer de cet appareil',
   'messages.forgetTitle': 'Retirer cette conversation ?',
   'messages.forgetText':
-    'Les messages sont retirés de cet appareil, qui cesse de les lire. Les messages chiffrés eux-mêmes restent dans les journaux auxquels ils appartiennent — le vôtre et le sien — car un journal en ajout seul ne peut rien oublier. Vos autres appareils gardent leurs propres copies.',
+    'Les messages sont retirés de cet appareil, qui cesse de les lire. Un message arrivé dans une trame à cliquet ne pourra plus jamais être lu, par personne : la clé qui l’a ouvert a été consommée à la première lecture. Les anciens messages scellés restent dans les journaux auxquels ils appartiennent — le vôtre et le sien — car un journal en ajout seul ne peut rien oublier. Vos autres appareils gardent leurs propres copies.',
 
   'person.tabPosts': 'Messages',
   'person.tabReplies': 'Réponses',
@@ -329,7 +333,7 @@ export const messages = {
   'backup.onMainDevice':
     'Les sauvegardes se font sur votre appareil principal, celui qui détient votre clé principale. Une sauvegarde contient ce que vous avez publié depuis tous vos appareils.',
   'backup.intro':
-    'Un fichier de sauvegarde contient vos clés, vos messages, vos j’aime et vos abonnements, ainsi que vos images, chiffrés avec un mot de passe de votre choix. Servez-vous-en pour retrouver votre identité si les données de ce navigateur sont perdues, ou pour la déplacer vers un autre appareil.',
+    'Un fichier de sauvegarde contient vos clés, vos messages, vos j’aime et vos abonnements, ainsi que vos images, chiffrés avec un mot de passe de votre choix. Servez-vous-en pour retrouver votre identité si les données de ce navigateur sont perdues, ou pour la déplacer vers un autre appareil. Vos conversations y sont aussi, et ce fichier en est désormais la seule copie : un message n’est lu qu’une fois, et les clés qui l’ont ouvert disparaissent.',
   'backup.none': 'Aucune sauvegarde. Si les données de ce navigateur sont perdues, votre identité l’est aussi.',
   'backup.outOfDate':
     'Dernière sauvegarde : {date}. Vous avez publié, aimé ou suivi depuis, elle n’est donc plus à jour.',
@@ -519,6 +523,7 @@ export const messages = {
   'errors.image.failed': 'Impossible de traiter cette image.',
   // Écrire un message (src/core/chats.js)
   'errors.chat.noKey': 'Cette personne n’a pas encore publié de profil : il n’y a aucune clé pour chiffrer.',
+  'errors.chat.noDevice': 'Cette personne n’a pour l’instant aucun appareil pouvant recevoir un message chiffré.',
   'errors.chat.badPartner': 'Cet identifiant n’est pas valide.',
   'errors.chat.tooLong': 'Ce message est trop long pour être chiffré d’un seul bloc. Envoyez moins de texte, ou moins d’images.',
   'errors.chat.empty': 'Il n’y a rien à envoyer.',

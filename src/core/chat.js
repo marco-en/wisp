@@ -43,6 +43,19 @@ import { IMAGE_TYPES, LIMITS, isAuthorId } from './feed.js';
 
 export const PAYLOAD_VERSION = 1;
 
+// Stage B's payload, inside a ratcheted frame rather than a sealed box
+// (docs/MESSAGING.md §5):
+//
+//   { v: 2, from, to, ts, text?, images? }
+//
+// The same fields as above, plus `ts`. Stage B's frame is still a message in
+// the sender's log, so it has a signed `ts` of its own; the one in the payload
+// is there because stage C's frames live in a strand whose author is a key, and
+// a conversation that will have to sort those frames should not start deriving
+// its order from a field that is about to move. Both are claims, so the sort
+// time is the earliest of them and of when this device saw the frame.
+export const FRAME_VERSION = 2;
+
 // A sealed box's ciphertext may be LIMITS.sealedCiphertextLength base64url
 // characters (feed.js), which is 3/4 as many bytes, and AES-GCM adds its tag:
 // what is left is the room a padded payload has.
@@ -144,6 +157,25 @@ export function isPayload(payload) {
   );
 }
 
+/**
+ * A decrypted stage B payload. Checked exactly as strictly as a sealed one: a
+ * frame that opens is a frame from someone holding a session with this device,
+ * which is not the same as a frame worth believing.
+ */
+export function isFramePayload(payload) {
+  return (
+    hasExactKeys(payload, ['v', 'from', 'to', 'ts'], ['text', 'images']) &&
+    payload.v === FRAME_VERSION &&
+    isAuthorId(payload.from) &&
+    isAuthorId(payload.to) &&
+    Number.isSafeInteger(payload.ts) &&
+    payload.ts >= 0 &&
+    (payload.text !== undefined || payload.images !== undefined) &&
+    (payload.text === undefined || isText(payload.text, CHAT_LIMITS.textLength)) &&
+    (payload.images === undefined || isImageList(payload.images))
+  );
+}
+
 // ---------------------------------------------------------------- sealing
 
 /** The payload for a message from `from` to `to`, with the empty parts left out. */
@@ -153,6 +185,16 @@ export function payloadOf({ from, to, text = '', images = [] }) {
   if (trimmed) payload.text = trimmed;
   if (images.length) payload.images = images;
   if (!isPayload(payload)) throw new TypeError('invalid message');
+  return payload;
+}
+
+/** As payloadOf, for a ratcheted frame: the same fields, plus the sender's time. */
+export function framePayloadOf({ from, to, text = '', images = [], ts = Date.now() }) {
+  const payload = { v: FRAME_VERSION, from, to, ts };
+  const trimmed = text.trim();
+  if (trimmed) payload.text = trimmed;
+  if (images.length) payload.images = images;
+  if (!isFramePayload(payload)) throw new TypeError('invalid message');
   return payload;
 }
 
@@ -210,15 +252,22 @@ export function messageFrom({ entry, payload, personOf, me }) {
   if (payload.from !== personOf(entry.msg.author)) return null;
   const outgoing = payload.from === me;
   if (!outgoing && payload.to !== me) return null;
+  const ratchet = payload.v === FRAME_VERSION;
   return {
     id: entry.id,
     author: entry.msg.author,
     partner: outgoing ? payload.to : payload.from,
     outgoing,
-    ts: entry.msg.ts,
+    // Two claims where a frame carries one of its own, and the smaller wins:
+    // neither the log's signed time nor the payload's can be trusted to be
+    // the earlier, and a conversation sorts by the earliest claim either way.
+    ts: ratchet ? Math.min(payload.ts, entry.msg.ts) : entry.msg.ts,
     receivedAt: entry.receivedAt ?? entry.msg.ts,
     text: payload.text ?? null,
     images: payload.images ?? [],
+    // Which envelope carried it, so the interface can say what it protects
+    // (docs/MESSAGING.md §14): 'sealed' has no forward secrecy, 'ratchet' has.
+    kind: ratchet ? 'ratchet' : 'sealed',
   };
 }
 

@@ -101,3 +101,24 @@ export function messageCount(store, person) {
     .logsOf(person)
     .reduce((n, author) => n + (store.latest(author)?.seq ?? 0), 0);
 }
+
+// Messages a device writes by itself, with nobody asking: a `prekeys` bundle is
+// published the first time a browser starts and rotated on a schedule
+// (docs/MESSAGING.md §4.2). They are part of the log and part of a backup, but
+// they are not something the person did.
+const AUTOMATIC_TYPES = new Set(['prekeys']);
+
+/** True for a message type a device writes by itself: see above. */
+export const isAutomatic = (type) => AUTOMATIC_TYPES.has(type);
+
+/**
+ * Messages a person would recognise as theirs. Use this to ask "is anything
+ * here?", and to ask whether anything has changed since a backup — a browser
+ * that has only published its own messaging keys has nothing to show, nothing
+ * to lose, and nothing new to back up.
+ */
+export function authoredCount(store, person) {
+  return linkDevices(store)
+    .logsOf(person)
+    .reduce((n, author) => n + store.entries(author).filter(({ msg }) => !isAutomatic(msg.type)).length, 0);
+}

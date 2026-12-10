@@ -100,11 +100,15 @@ export const messages = {
   'messages.noKeyNote':
     'Questa persona non ha ancora pubblicato un profilo, quindi non c’è una chiave con cui cifrare. Potrai scriverle appena il suo profilo arriva a questo dispositivo.',
   'messages.encryptionNote':
-    'Cifrato end-to-end, ma <b>non ancora con forward secrecy</b>: chi prende questo dispositivo, o la password del tuo backup, può leggere tutta la cronologia. Chiavi che cambiano a ogni messaggio arriveranno.',
+    'Cifrato end-to-end, ma <b>senza forward secrecy</b>: i dispositivi di questa persona non hanno pubblicato chiavi per messaggio, quindi questi messaggi sono sigillati con una sola chiave che apre tutto. Chi prende questo dispositivo, o la password del tuo backup, può leggere tutta la cronologia.',
+  'messages.ratchetNote':
+    'Da qui in avanti questa conversazione usa una chiave che cambia a ogni messaggio: un dispositivo preso più tardi non può leggere quello che è stato detto prima. <b>I messaggi precedenti non sono protetti così</b>: erano sigillati con una sola chiave di lunga durata.',
+  'messages.sessionResetNote':
+    'La sessione cifrata con questa persona è stata ristabilita il {date}. È così che si vede un ripristino o una reinstallazione dalla loro parte; da sola non è segno di niente di sbagliato.',
   'messages.forget': 'Rimuovi da questo dispositivo',
   'messages.forgetTitle': 'Rimuovere questa conversazione?',
   'messages.forgetText':
-    'I messaggi vengono rimossi da questo dispositivo, che smette di leggerli. I messaggi cifrati restano nei registri a cui appartengono — il tuo e il suo — perché un registro ad aggiunta sola non può dimenticare. Gli altri tuoi dispositivi conservano le loro copie.',
+    'I messaggi vengono rimossi da questo dispositivo, che smette di leggerli. Un messaggio arrivato in un frame col ratchet non potrà più essere letto da nessuno: la chiave che l’ha aperto è stata spesa al primo uso. I vecchi messaggi sigillati restano nei registri a cui appartengono — il tuo e il suo — perché un registro ad aggiunta sola non può dimenticare. Gli altri tuoi dispositivi conservano le loro copie.',
 
   'person.tabPosts': 'Messaggi',
   'person.tabReplies': 'Risposte',
@@ -324,7 +328,7 @@ export const messages = {
   'backup.onMainDevice':
     'I backup si fanno dal dispositivo principale, quello che tiene la tua chiave principale. Un backup contiene ciò che hai pubblicato da ogni dispositivo.',
   'backup.intro':
-    'Un file di backup contiene le tue chiavi, i tuoi messaggi, i «mi piace» e i «segui», e le tue immagini, cifrati con una password che scegli tu. Usalo per riavere la tua identità se i dati di questo browser vanno perduti, o per spostarla su un altro dispositivo.',
+    'Un file di backup contiene le tue chiavi, i tuoi messaggi, i «mi piace» e i «segui», e le tue immagini, cifrati con una password che scegli tu. Usalo per riavere la tua identità se i dati di questo browser vanno perduti, o per spostarla su un altro dispositivo. Ci sono anche le tue conversazioni, e da ora questo file ne è l’unica copia: un messaggio si legge una volta sola, e le chiavi che l’hanno aperto non ci sono più.',
   'backup.none': 'Ancora nessun backup. Se i dati di questo browser vanno perduti, la tua identità va con loro.',
   'backup.outOfDate':
     'Ultimo backup: {date}. Da allora hai pubblicato, messo «mi piace» o seguito qualcuno, quindi non è più aggiornato.',
@@ -508,6 +512,7 @@ export const messages = {
   'errors.image.failed': 'Non è stato possibile elaborare questa immagine.',
   // Scrivere un messaggio (src/core/chats.js)
   'errors.chat.noKey': 'Questa persona non ha ancora pubblicato un profilo, quindi non c’è una chiave con cui cifrare.',
+  'errors.chat.noDevice': 'Questa persona non ha, in questo momento, nessun dispositivo che possa ricevere un messaggio cifrato.',
   'errors.chat.badPartner': 'Questo ID non è valido.',
   'errors.chat.tooLong': 'Questo messaggio è troppo lungo per essere cifrato in un pezzo solo. Manda meno testo, o meno immagini.',
   'errors.chat.empty': 'Non c’è nulla da mandare.',

@@ -52,8 +52,8 @@ Per-author rooms (from milestone 5) are done too: following someone, or opening 
 profile, joins a tracker room where everyone who has their posts meets, so an ID alone
 is enough to find them.
 Identity backup (from milestone 4) is done: the profile section downloads a
-password-encrypted file with your keys, your log and your images, and restores it in
-another browser (also offered on the welcome form).
+password-encrypted file with your keys, your log, your images and your conversations, and
+restores it in another browser (also offered on the welcome form).
 Several devices per identity are supported: a new device shows a one-time code on the
 welcome form, the main device enters it, and from then on the new device writes a log
 of its own that everyone sees as yours. The main device can remove a device.
@@ -75,11 +75,20 @@ resizing as a post's images and are then encrypted under a key of their own, so 
 can relay one and none can read it. A first message from someone you don't follow waits in
 a requests list, and accepting or declining tells the sender nothing. Starting a
 conversation asks every peer for the other person's log but joins no room for them, so the
-trackers learn nothing from it. The one real limit, which every conversation says out
-loud: there is **no forward secrecy yet**, so a stolen device or backup password reads the
-whole history. The design, and the two stages that fix it (a ratchet, then group chat),
-are in [MESSAGING.md](docs/MESSAGING.md).
-Next: forward secrecy for messages (MESSAGING.md stage B) and blocking.
+trackers learn nothing from it.
+Messages are now **forward secret** ([MESSAGING.md](docs/MESSAGING.md) stage B): every
+device publishes a signed prekey bundle in its own log, two devices that speak agree a
+session with X3DH, and a message goes under a Double Ratchet — one key per message,
+discarded on use, so a stolen device reads only what that device still holds and an
+archive of captured traffic opens for nobody. Every round trip re-keys, so even a copied
+device stops being able to read what comes next. Keys are checkable rather than merely
+promised: they are messages in an append-only log, so nobody can swap one silently, and a
+conversation says so when the other side's device starts a new session. It shipped in two
+releases, as threads did, so that no client met a message it would reject; a conversation
+with a client too old to ratchet falls back to the sealed box of stage A and says that it
+has. Because a message key is spent on first use, a conversation's history is now local
+plaintext and the only copy, so a backup carries conversations and their pictures too.
+Next: group chat (MESSAGING.md stage C) and blocking.
 
 | Module | Purpose |
 |--------|---------|
@@ -87,17 +96,19 @@ Next: forward secrecy for messages (MESSAGING.md stage B) and blocking.
 | [src/bootstrap.js](src/bootstrap.js) | Support checks, one-tab-per-profile lock, storage, identity, networking |
 | [src/ui/](src/ui/) | The interface: React + Material UI (see below) |
 | [src/core/encoding.js](src/core/encoding.js) | base64url, UTF-8, canonical JSON, random ids |
-| [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password and shared-secret encryption, key export/import |
+| [src/core/crypto.js](src/core/crypto.js) | Ed25519 sign/verify, X25519 sealed boxes (hidden recipients), password and shared-secret encryption, key export/import, the ratchet's primitives (X25519 agreement, HKDF, HMAC, AES-GCM) |
 | [src/core/feed.js](src/core/feed.js) | Message format, per-type body schemas, `createMessage`, `verifyMessage` |
 | [src/core/refs.js](src/core/refs.js) | What a message points at: a reply's parent and root, a quoted post, a rewisp target |
 | [src/core/seed.js](src/core/seed.js) | Links that carry a wisp: encoding a signed post into a URL, proving it is the one the link names, and the side store it lives in |
 | [src/core/identity.js](src/core/identity.js) | Keypairs, load-or-create from a backend; on a linked device, the root id it belongs to |
 | [src/core/devices.js](src/core/devices.js) | Which logs belong to which person: `device` links in root logs, removal, `rootOf`, `logsOf` |
-| [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own logs (devices included) and own images; open, check, restore |
+| [src/core/backup.js](src/core/backup.js) | Identity backup: encrypted `.wisp` file with keys, own logs (devices included), own images, and conversations with their pictures; open, check, restore |
 | [src/core/store.js](src/core/store.js) | Append-only logs with serialized writes; `publish`, `ingest`, `clock`, `entries` |
 | [src/core/views.js](src/core/views.js) | Derived state per person (all their devices): profiles, follows, followers, likes, rewisps, threads, feeds |
 | [src/core/chat.js](src/core/chat.js) | What a direct message carries: the sealed payload, padding, who it counts as being from, encrypted attachments |
-| [src/core/chats.js](src/core/chats.js) | Conversations: opening each `dm` once and keeping what opens, history, unread and request state, sending |
+| [src/core/chats.js](src/core/chats.js) | Conversations: opening each `dm` and `chat` frame once and keeping what opens, history, unread and request state, which envelope to send in |
+| [src/core/ratchet.js](src/core/ratchet.js) | X3DH and the Double Ratchet: the handshake, root and chain keys, encrypted headers, lookup tags, skipped keys |
+| [src/core/sessions.js](src/core/sessions.js) | This device's messaging keys and prekey bundle, the sessions it holds, which devices a message is addressed to, sealing and opening a frame |
 | [src/core/idb-backend.js](src/core/idb-backend.js) | IndexedDB persistence (browser) |
 | [src/core/memory-backend.js](src/core/memory-backend.js) | In-memory persistence (tests) |
 | [src/net/peer.js](src/net/peer.js) | One WebRTC connection: negotiated data channel, non-trickle ICE, send queue with backpressure |

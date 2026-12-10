@@ -13,7 +13,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { BACKUP_EXTENSION, BackupError, MAX_BACKUP_BYTES, MIN_PASSWORD_LENGTH } from '../../core/backup.js';
 import { shortId } from '../../core/views.js';
-import { messageCount } from '../../core/devices.js';
+import { authoredCount, messageCount } from '../../core/devices.js';
 import { useMe, useServices } from '../state/services.jsx';
 import { useViews } from '../state/views.jsx';
 import { useToast } from '../state/toast.jsx';
@@ -74,9 +74,15 @@ export function BackupSection() {
   }
 
   const last = backups.last;
-  const seq = messageCount(store, me);
+  // Whether a new backup would hold anything the last one does not. Only what
+  // the person wrote is compared: a device publishes and rotates its own
+  // messaging keys (docs/MESSAGING.md §4.2), and saying a backup is out of
+  // date because of that would be saying it about nothing. A record written
+  // before those keys existed has only a total, so that is what it is read as.
+  const backedUp = last?.authored;
+  const seq = backedUp === undefined ? messageCount(store, me) : authoredCount(store, me);
   let status = t('backup.none');
-  if (last && seq > last.seq) status = t('backup.outOfDate', { date: fmt.date(last.at) });
+  if (last && seq > (backedUp ?? last.seq)) status = t('backup.outOfDate', { date: fmt.date(last.at) });
   else if (last) status = t('backup.upToDate', { date: fmt.date(last.at) });
 
   return (
@@ -232,7 +238,10 @@ export function RestoreDialog({ onClose }) {
 
   const sameIdentity = opened?.id === me;
   const current = views.profiles.get(me);
-  const ownMessages = messageCount(store, me);
+  // What a restore here would replace. Only what the person wrote counts: a
+  // browser that has published nothing but its own messaging keys has nothing
+  // to lose, and warning about it would be a warning about nothing.
+  const ownMessages = authoredCount(store, me);
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" className="restore-dialog" slotProps={{ paper: { component: 'form', onSubmit: submit } }}>

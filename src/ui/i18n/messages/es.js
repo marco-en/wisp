@@ -100,11 +100,15 @@ export const messages = {
   'messages.noKeyNote':
     'Esta persona aún no ha publicado un perfil, así que no hay clave con la que cifrar. Podrás escribirle cuando su perfil llegue a este dispositivo.',
   'messages.encryptionNote':
-    'Cifrado de extremo a extremo, pero <b>todavía sin secreto hacia el futuro</b>: quien se quede con este dispositivo, o con la contraseña de tu copia de seguridad, puede leer todo el historial. Las claves que cambian con cada mensaje llegarán después.',
+    'Cifrado de extremo a extremo, pero <b>sin secreto hacia el futuro</b>: los dispositivos de esta persona no han publicado claves por mensaje, así que estos mensajes se sellan con una sola clave que abre todos. Quien se quede con este dispositivo, o con la contraseña de tu copia de seguridad, puede leer todo el historial.',
+  'messages.ratchetNote':
+    'De aquí en adelante esta conversación usa una clave que cambia con cada mensaje: un dispositivo robado más tarde no puede leer lo dicho antes. <b>Los mensajes anteriores no están protegidos así</b>: se sellaron con una sola clave de larga duración.',
+  'messages.sessionResetNote':
+    'La sesión cifrada con esta persona se estableció de nuevo el {date}. Así se ve una restauración o una reinstalación por su parte; por sí sola no indica que algo vaya mal.',
   'messages.forget': 'Quitar de este dispositivo',
   'messages.forgetTitle': '¿Quitar esta conversación?',
   'messages.forgetText':
-    'Los mensajes se quitan de este dispositivo, que deja de leerlos. Los mensajes cifrados en sí se quedan en los registros a los que pertenecen —el tuyo y el suyo— porque un registro que solo crece no puede olvidar. Tus otros dispositivos conservan sus propias copias.',
+    'Los mensajes se quitan de este dispositivo, que deja de leerlos. Un mensaje que llegó en una trama con ratchet no podrá volver a leerse nunca, por nadie: la clave que lo abrió se gastó al usarla una vez. Los mensajes sellados más antiguos se quedan en los registros a los que pertenecen —el tuyo y el suyo— porque un registro que solo crece no puede olvidar. Tus otros dispositivos conservan sus propias copias.',
 
   'person.tabPosts': 'Mensajes',
   'person.tabReplies': 'Respuestas',
@@ -324,7 +328,7 @@ export const messages = {
   'backup.onMainDevice':
     'Las copias de seguridad se hacen en tu dispositivo principal, el que guarda tu clave principal. Una copia contiene lo que has publicado desde todos tus dispositivos.',
   'backup.intro':
-    'Un archivo de copia de seguridad contiene tus claves, tus mensajes, «me gusta» y seguimientos, y tus imágenes, cifrados con una contraseña que eliges tú. Úsalo para recuperar tu identidad si se pierden los datos de este navegador, o para llevarla a otro dispositivo.',
+    'Un archivo de copia de seguridad contiene tus claves, tus mensajes, «me gusta» y seguimientos, y tus imágenes, cifrados con una contraseña que eliges tú. Úsalo para recuperar tu identidad si se pierden los datos de este navegador, o para llevarla a otro dispositivo. También contiene tus conversaciones y, de ahora en adelante, este archivo es la única copia que hay de ellas: un mensaje se lee una vez, y las claves que lo abrieron desaparecen.',
   'backup.none': 'Aún no hay copia de seguridad. Si se pierden los datos de este navegador, tu identidad también.',
   'backup.outOfDate':
     'Última copia: {date}. Desde entonces has publicado, dado «me gusta» o seguido a alguien, así que no está al día.',
@@ -512,6 +516,7 @@ export const messages = {
   'errors.image.failed': 'No se pudo procesar esta imagen.',
   // Escribir un mensaje (src/core/chats.js)
   'errors.chat.noKey': 'Esta persona aún no ha publicado un perfil, así que no hay clave con la que cifrar.',
+  'errors.chat.noDevice': 'Esta persona no tiene ahora mismo ningún dispositivo que pueda recibir un mensaje cifrado.',
   'errors.chat.badPartner': 'Ese ID no es válido.',
   'errors.chat.tooLong': 'Este mensaje es demasiado largo para cifrarlo de una pieza. Envía menos texto, o menos imágenes.',
   'errors.chat.empty': 'No hay nada que enviar.',

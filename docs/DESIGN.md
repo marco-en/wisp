@@ -71,6 +71,12 @@ logs of the devices it lists (§3.2), and every image version (display and zoom)
 logs reference that this browser holds. Only the main device makes backups.
 Images the browser no longer has are left out and counted, so the person is told.
 Other people's logs are not included: peers hold them.
+Since messages became forward secret (§8), a backup also holds **the conversations this
+device has opened** and their attachments, because a ratcheted message cannot be read from
+the logs a second time: its plaintext here is the only copy. What a backup must never hold
+is live ratchet state — restoring a snapshot of a ratchet would reuse keys the live device
+has already spent — so a restore brings back history, and every session starts again,
+which the conversation reports (MESSAGING.md §13).
 
 **File format** (`.wisp`, binary, lengths big-endian):
 
@@ -79,9 +85,10 @@ Other people's logs are not included: peers hold them.
 u32 length + header JSON              { kdf: "PBKDF2-SHA256", iterations, salt, iv }
 AES-256-GCM ciphertext of the payload
 payload = u32 length + manifest JSON, then each blob's bytes in manifest order
-manifest = { v: 1, createdAt, id,
+manifest = { v: 2, createdAt, id,
              keys: { signing: { d, x }, encryption: { d, x } },   // JWK fields, base64url
-             messages: [msg, …], blobs: [{ hash, bytes }, …] }
+             messages: [msg, …], blobs: [{ hash, bytes }, …],
+             chats: { messages, state }? }                        // opened conversations (v2)
 ```
 
 Images stay binary rather than base64 inside the JSON, which would make the file a
@@ -110,8 +117,11 @@ the identity the browser already has just adds whatever is missing.
 
 **After restoring**, peers send the rest of the own log as usual: a `hello` lists our
 seq for our own id, and they answer with what follows. The `meta` key `lastBackup`
-(`{ at, seq }`) records the latest backup made or restored here; the profile section
-shows it, and says it is out of date once the log has grown past `seq`.
+(`{ at, seq, authored }`) records the latest backup made or restored here; the profile
+section shows it, and says it is out of date once the person has written more than
+`authored` messages. It counts what the person wrote rather than every message, because a
+device also publishes messages of its own — a prekey bundle (§8) — and a backup that is
+out of date only because the device rotated a key is not out of date.
 
 **Stale backups.** A backup older than the log is safe to restore only once the
 missing messages have arrived from peers: posting first would reuse a seq the old
@@ -271,9 +281,10 @@ Modelled on Secure Scuttlebutt.
 
 State changes are new messages, never edits; the latest one wins.
 
-`chat` and `prekeys` are accepted, stored and replicated, and nothing writes
-them yet: that is release 1 of the two-release rule below, for messaging stage
-B (docs/MESSAGING.md §18).
+`chat` and `prekeys` landed by the two-release rule below, for messaging stage B
+(docs/MESSAGING.md §18): release 1 accepted, stored and replicated both and wrote
+neither, and release 2 writes both — a device publishes its bundle, and a private message
+is a `chat` frame when the other side can read one (§8).
 
 ### Validation (every incoming message)
 
@@ -935,9 +946,17 @@ follow 100 and the set is already ~2 300 logs.
     random key each; the blob stored and transferred is the ciphertext, and its hash —
     its address — is the hash of that ciphertext. So any peer can relay a DM attachment
     and none can read one. The key travels in the sealed payload.
-  - **No forward secrecy**: one X25519 key opens every DM ever sent to it, and the
-    ciphertexts have been replicated. That is what [MESSAGING.md](MESSAGING.md) stage B
-    is for, and the interface says so in every conversation until then.
+  - **Forward secrecy** is [MESSAGING.md](MESSAGING.md) stage B, and it is built. A second
+    envelope, `chat`, carries a message under a Double Ratchet: every device publishes a
+    signed prekey bundle in its own log, two devices agree a session with X3DH the first
+    time they speak, and each message has a key of its own that is discarded when it is
+    used. An 8-byte lookup tag in the frame says which chain a message belongs to, so a
+    peer replicating thousands of frames it cannot read spends a map lookup on each rather
+    than a key agreement. The sealed box above stays for a conversation whose other side
+    publishes no bundle — an older client — and such a conversation is the only one that
+    still carries the warning. One consequence: a spent key makes its ciphertext
+    unreadable to everyone, so a conversation's plaintext is the only copy, and the backup
+    carries it (§3.1).
 - **Backup**: PBKDF2-SHA256 (600k iterations) + AES-256-GCM over the whole file (§3.1).
 - **Peer handshake**: unauthenticated in v1 (stored data is self-authenticating). Later: a signed challenge in `hello` bound to the DTLS fingerprints.
 - Ed25519/X25519 support is checked at startup; the app refuses to run without it.
@@ -945,7 +964,7 @@ follow 100 and the set is already ~2 300 logs.
 ## 9. Storage
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
-- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere); since schema v4, `strands` (per-conversation logs, kept out of `messages` so that nothing deriving state from the logs this device replicates can see one — docs/MESSAGING.md §3.2), empty until the stage that writes it.
+- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere); since schema v4, `strands` (per-conversation logs, kept out of `messages` so that nothing deriving state from the logs this device replicates can see one — docs/MESSAGING.md §3.2), empty until the stage that writes it; since schema v5, `chatSessions` (one ratchet session per pair of devices, with its skipped keys — docs/MESSAGING.md §9), written with strict durability, because a session the browser forgot after sending is one whose chain the other side has moved past.
 - **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good, and so are those of posts you rewisped or quoted (§4.3); the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
@@ -1013,17 +1032,23 @@ English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped 
 - A rewisp or quote of a post nobody online holds stays a placeholder.
 - Devices are added and removed only on the main device; if it is lost without a backup, so is the ability to change them (§3.2).
 - Restoring a backup older than the log can fork it if the person posts before the newer messages arrive from peers (§3.1).
-- **No forward secrecy for DMs.** One X25519 key opens every message ever sent to it, and
-  those ciphertexts are replicated to strangers who keep them: a device or a backup
-  password taken today reads the whole history. [MESSAGING.md](MESSAGING.md) stage B
-  (device prekeys, X3DH, Double Ratchet) is the fix; until it ships, every conversation
-  says so.
-- A DM's plaintext is a second copy of private content, in the clear in IndexedDB beside
-  the ciphertext its key opens. It costs nothing in this stage and becomes the only copy
-  in the next one (§8, §9).
-- **DM attachments are not in a backup** (§3.1 collects the images of posts). A restore
-  brings back the messages, because the logs come with it and are read again; the pictures
-  come back only from a peer that still holds them.
+- **Forward secrecy reaches as far as the other side's client.** A conversation ratchets
+  when the other person's devices have published prekeys ([MESSAGING.md](MESSAGING.md)
+  stage B, built); with an older client it falls back to the sealed box, where one X25519
+  key opens every message ever sent to it and the ciphertexts are replicated to strangers
+  who keep them. Such a conversation says so, and only such a conversation does.
+- A conversation's plaintext in IndexedDB is now **the only copy**: a ratcheted message
+  cannot be read from the log again. So losing the browser profile without a backup loses
+  the conversation, which is what made the backup carry it (§3.1, §9).
+- **How long a message stays readable is bounded by the keys kept for it.** A message
+  whose key has been spent is unreadable to everyone, including us — the point of stage
+  B — and an undelivered frame stops being deliverable after 30 days or 2000 skipped keys,
+  whichever comes first.
+- **A frame's length still says roughly how long the message was**: the padding of
+  MESSAGING.md §5 is designed and not built.
+- **A device paired after a conversation started sees none of what was ratcheted before
+  it.** Pairing hands over the logs, not the conversations; a backup is how history moves
+  today (MESSAGING.md §12).
 - A DM is a message in its sender's log, so everyone replicating them stores it and can
   see that *some* private message was sent, when, and roughly how big.
 - IPs are visible to peers by default (inherent to WebRTC). Relay-only mode hides them (§5), but needs a relay of one's own, and the trackers still see the IP and which rooms it joins.
@@ -1060,10 +1085,11 @@ Milestones:
 1. Core: crypto, feed format/validation, store, Node tests.
 2. Network: WebRTC wrapper, gossip, BroadcastChannel and manual signaling.
 3. UI: profile, posts, follow, like, people; global tracker swarm.
-4. DMs, block list, backup/restore. Backup/restore done (§3.1, including own images);
-   **DMs done** (§8 and [MESSAGING.md](MESSAGING.md) stage A: conversations, message
-   requests, encrypted attachments, history, the Messages section). The block list and
-   MESSAGING.md's stages B (forward secrecy) and C (groups) are still open.
+4. DMs, block list, backup/restore. Backup/restore done (§3.1, including own images and
+   conversations); **DMs done** (§8 and [MESSAGING.md](MESSAGING.md) stage A:
+   conversations, message requests, encrypted attachments, history, the Messages section),
+   and **forward secret** (MESSAGING.md stage B: device prekeys, X3DH, the Double Ratchet,
+   both releases). The block list and MESSAGING.md's stage C (groups) are still open.
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT. Relay settings (own TURN, relay-only) done (§5).
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.

@@ -7,10 +7,14 @@
 //
 // window.__carol once published: { ready, id, author, posts: { grid, sensitive },
 // zoomHash, peers(), requested, reply(), rewisp(), quote(), dm(), dms() }.
+//
+// She runs the messaging stack too — her own prekey bundle, her own sessions —
+// because the scenario needs a third person who both writes a real private
+// message and replicates everyone else's without being able to read one.
 
 import { createIdentity } from '../../src/core/identity.js';
-import { payloadOf, sealPayload } from '../../src/core/chat.js';
-import { encKeyOf } from '../../src/core/chats.js';
+import { Chats } from '../../src/core/chats.js';
+import { Sessions } from '../../src/core/sessions.js';
 import { MemoryBackend } from '../../src/core/memory-backend.js';
 import { Store } from '../../src/core/store.js';
 import { BlobStore } from '../../src/core/blobs.js';
@@ -60,6 +64,11 @@ swarm.on('conn', (conn) =>
 const network = new Network({ swarm, namespace: NAMESPACE, iceServers: [], joinGlobal: false });
 network.enableLocal();
 
+// Messaging, as the app has it: this device's own prekey bundle published in
+// its log, and the conversation service over both envelopes.
+const sessions = await new Sessions({ backend, store, identity }).open();
+const chats = await new Chats({ backend, store, blobs, identity, sessions }).open();
+
 const publish = async (type, body) => (await store.publish(identity, type, body)).id;
 
 window.__carol = {
@@ -77,25 +86,22 @@ window.__carol = {
   /** Pass a post on with something of our own. */
   quote: (id, author, text) => publish('post', { text, quote: { id, author } }),
   /**
-   * Seal a direct message to someone whose profile we hold and publish it in
-   * our own log (docs/MESSAGING.md). The app writes DMs through its interface;
-   * this is the same core code, driven from a script.
+   * Write someone a private message, through the same conversation service the
+   * app uses: a ratcheted `chat` frame if they have published a prekey bundle,
+   * a sealed `dm` otherwise (docs/MESSAGING.md §4.2). The app writes these
+   * through its interface; this is the same core code, driven from a script.
    */
-  dm: async (to, text) => {
-    const enc = encKeyOf(store, to);
-    if (!enc) throw new Error(`no published key for ${to}`);
-    const payload = payloadOf({ from: identity.id, to, text });
-    return publish('dm', await sealPayload({ recipientEnc: enc, ownEnc: identity.encryptionPublicKey, payload }));
-  },
+  dm: async (to, text) => (await chats.send(to, { text })).id,
   /**
-   * Every DM this third party has replicated, as the JSON she holds. She can
-   * read none of them; the scenario checks exactly that.
+   * Every private message this third party has replicated, as the JSON she
+   * holds — both envelopes. She can read none of the ones that are not hers,
+   * and the scenario checks exactly that.
    */
   dms: () =>
     store
       .authors()
       .flatMap((author) => store.entries(author))
-      .filter((entry) => entry.msg.type === 'dm')
+      .filter((entry) => entry.msg.type === 'dm' || entry.msg.type === 'chat')
       .map((entry) => JSON.stringify(entry.msg)),
 };
 document.getElementById('out').textContent = `Carol ${identity.id} is online with ${store.size} messages.`;

@@ -12,23 +12,46 @@
 // Payload:
 //   u32 length + manifest JSON, then each blob's bytes in manifest order
 // Manifest:
-//   { v: 1, createdAt, id, keys: { signing: { d, x }, encryption: { d, x } },
+//   { v: 2, createdAt, id, keys: { signing: { d, x }, encryption: { d, x } },
 //     messages: [msg, …],          the own logs, each seq 1 to the latest: the root
 //                                  log, then each device log it lists (§3.2)
-//     blobs: [{ hash, bytes }, …] } every image version the log references and this browser holds
+//     chats: { messages, state }?  conversation history (docs/MESSAGING.md §9)
+//     blobs: [{ hash, bytes }, …] } every image version the log or a conversation
+//                                  references and this browser holds
 //
 // Lengths are big-endian. Images stay binary: base64 inside JSON would make
 // the file a third larger.
+//
+// ---------------------------------------------------------- why v2 carries conversations
+//
+// Until stage B of messaging, a conversation needed no backing up: a `dm` is a
+// sealed box in a log the backup already held, and the one key that opens it
+// was in the file too, so a restore read the conversations again from seq 1.
+// A ratcheted frame cannot be read twice — its message key is spent and
+// discarded on first use — so **the plaintext this device keeps is the only
+// copy there is**, and a backup without it is a backup that silently loses
+// every conversation (docs/MESSAGING.md §9, §10).
+//
+// What is deliberately *not* in the file is live ratchet state. Restoring a
+// snapshot of a ratchet would mean encrypting under keys the live device has
+// already spent, which is the one thing a ratchet must never do. So a restore
+// brings back history and conversation state, and every session re-handshakes,
+// which the interface reports as a session reset (§13).
+//
+// A v1 file still restores. A v2 file read by a client that only knows v1 is
+// refused with "made by a newer version", which is what that check is for.
 
 import { concatBytes, fromUtf8, isB64url, utf8 } from './encoding.js';
 import { HASH_LENGTH, PBKDF2_ITERATIONS, decryptBytesWithPassword, encryptBytesWithPassword, exportKeyPairs, importKeyPairs } from './crypto.js';
 import { identityFromKeyPairs, saveIdentity } from './identity.js';
 import { imagesOf, variantsOf } from './images.js';
 import { isAuthorId } from './feed.js';
-import { linkDevices } from './devices.js';
+import { isAutomatic, linkDevices } from './devices.js';
 
 const MAGIC = 'WISPBAK1';
-const VERSION = 1;
+const VERSION = 2;
+/** Versions this build can read. */
+const READABLE = [1, 2];
 const MAX_HEADER_BYTES = 4096;
 const LAST_BACKUP_KEY = 'lastBackup';
 
@@ -79,14 +102,18 @@ function imageHashes(messages) {
 
 /**
  * Write a backup of `identity`: its keys, its logs from `store` (the root log
- * and its devices' logs), and the images they reference that `blobs` holds.
- * Only the main device holds the root key, so only it makes backups.
+ * and its devices' logs), the conversation history `chats` holds, and the
+ * images both reference that `blobs` holds. Only the main device holds the root
+ * key, so only it makes backups.
  *
- * @returns {Promise<{ bytes: Uint8Array, createdAt: number, seq: number, images: number, missingImages: number }>}
+ * @returns {Promise<{ bytes, createdAt, seq, authored, images, missingImages, messages }>}
  *   seq: messages in the backup, all logs together (see messageCount);
+ *   authored: of those, the ones the person wrote (see authoredCount): what
+ *   decides whether a later backup would hold anything new;
+ *   messages: conversation messages carried;
  *   missingImages: referenced images this browser doesn't hold, left out.
  */
-export async function createBackup({ identity, store, blobs = null, password, iterations = PBKDF2_ITERATIONS, now = Date.now() }) {
+export async function createBackup({ identity, store, blobs = null, chats = null, password, iterations = PBKDF2_ITERATIONS, now = Date.now() }) {
   if (!identity.isRoot) {
     throw new BackupError('Backups are made on your main device: this device doesn’t hold your main key.', 'backup.notMainDevice');
   }
@@ -105,10 +132,16 @@ export async function createBackup({ identity, store, blobs = null, password, it
   const messages = linkDevices(store)
     .logsOf(identity.id)
     .flatMap((author) => store.entries(author).map((entry) => entry.msg));
+  const chatHistory = chats?.exportHistory() ?? null;
+  // A conversation's attachments are ciphertext whose key is in a payload the
+  // backup carries, so they come along too: a restore that lost them would
+  // leave a message pointing at a picture only peers still holding the blob
+  // could give back (§8).
+  const hashes = [...new Set([...imageHashes(messages), ...(chats?.attachmentHashes() ?? [])])];
   const manifestBlobs = [];
   const parts = [];
   let missingImages = 0;
-  for (const hash of imageHashes(messages)) {
+  for (const hash of hashes) {
     const bytes = await blobs?.get(hash, { touch: false });
     if (!bytes) {
       missingImages++;
@@ -119,18 +152,29 @@ export async function createBackup({ identity, store, blobs = null, password, it
   }
 
   const manifest = { v: VERSION, createdAt: now, id: identity.id, keys, messages, blobs: manifestBlobs };
+  if (chatHistory) manifest.chats = chatHistory;
   const payload = concatBytes(withLength(utf8(JSON.stringify(manifest))), ...parts);
   const { params, ct } = await encryptBytesWithPassword(password, payload, iterations);
   const bytes = concatBytes(utf8(MAGIC), withLength(utf8(JSON.stringify(params))), ct);
-  return { bytes, createdAt: now, seq: messages.length, images: manifestBlobs.length, missingImages };
+  return {
+    bytes,
+    createdAt: now,
+    seq: messages.length,
+    authored: authoredIn(messages),
+    images: manifestBlobs.length,
+    missingImages,
+    messages: chatHistory?.messages.length ?? 0,
+  };
 }
 
 /**
  * Decrypt and check a backup file. Changes nothing: pass the result to
  * restoreBackup().
  *
- * @returns {Promise<{ id, name, createdAt, keyPairs, messages, blobs: { hash, bytes: Uint8Array }[] }>}
- *   name: the display name in the backup's latest profile, or null.
+ * @returns {Promise<{ id, name, createdAt, keyPairs, messages, blobs, chats }>}
+ *   name: the display name in the backup's latest profile, or null;
+ *   blobs: { hash, bytes: Uint8Array }[];
+ *   chats: the conversation history of a v2 file, or null.
  */
 export async function openBackup(file, password) {
   const bytes = file instanceof Uint8Array ? file : new Uint8Array(file);
@@ -164,14 +208,15 @@ export async function openBackup(file, password) {
       'backup.newerVersion',
     );
   }
-  const { id, createdAt, keys, messages, blobs } = manifest ?? {};
+  const { id, createdAt, keys, messages, blobs, chats } = manifest ?? {};
   // The root log, and the logs of the devices it lists.
   const authors = new Set([id]);
   if (Array.isArray(messages)) {
     for (const msg of messages) if (msg?.author === id && msg.type === 'device' && isAuthorId(msg.body?.key)) authors.add(msg.body.key);
   }
   const valid =
-    manifest?.v === VERSION &&
+    READABLE.includes(manifest?.v) &&
+    (chats === undefined || (chats !== null && typeof chats === 'object' && Array.isArray(chats.messages))) &&
     isAuthorId(id) &&
     Number.isSafeInteger(createdAt) &&
     Array.isArray(messages) &&
@@ -197,7 +242,7 @@ export async function openBackup(file, password) {
   });
   const profile = messages.findLast((msg) => msg.type === 'profile');
   const name = typeof profile?.body?.name === 'string' ? profile.body.name : null;
-  return { id, name, createdAt, keyPairs, messages, blobs: images };
+  return { id, name, createdAt, keyPairs, messages, blobs: images, chats: chats ?? null };
 }
 
 /**
@@ -212,9 +257,13 @@ export async function openBackup(file, password) {
  * Restoring on a linked device makes it the main device of the restored
  * identity; its own device key is dropped.
  *
- * @returns {Promise<{ added: number, images: number }>}
+ * A v2 file's conversation history is merged into `chats` if one is given: it
+ * is plaintext, so there is nothing to validate it against but its own shape,
+ * and a message this device already holds is left as it is.
+ *
+ * @returns {Promise<{ added: number, images: number, messages: number }>}
  */
-export async function restoreBackup(backup, { backend, store, blobs = null }) {
+export async function restoreBackup(backup, { backend, store, blobs = null, chats = null }) {
   const results = await store.ingestMany(backup.messages);
   const failed = results.find((r) => r.status !== 'added' && r.status !== 'duplicate');
   if (failed?.status === 'conflict') {
@@ -230,8 +279,9 @@ export async function restoreBackup(backup, { backend, store, blobs = null }) {
     blobs.pin(backup.blobs.map((b) => b.hash));
     for (const { hash, bytes } of backup.blobs) if (await blobs.put(hash, bytes)) images++;
   }
+  const messages = backup.chats && chats ? await chats.importHistory(backup.chats) : 0;
   await saveIdentity(backend, backup.keyPairs); // no `root`: this browser now holds the root key
-  return { added: results.filter((r) => r.status === 'added').length, images };
+  return { added: results.filter((r) => r.status === 'added').length, images, messages };
 }
 
 /**
@@ -239,8 +289,11 @@ export async function restoreBackup(backup, { backend, store, blobs = null }) {
  * `last` is { at, seq } of the latest backup made or restored here: when, and
  * how long the log was then.
  */
-export async function createBackupService({ backend, store, blobs, identity, iterations = PBKDF2_ITERATIONS }) {
+export async function createBackupService({ backend, store, blobs, identity, chats = null, iterations = PBKDF2_ITERATIONS }) {
   let last = (await backend.getMeta(LAST_BACKUP_KEY)) ?? null;
+  // The conversation service is built after this one (it reads the logs this
+  // one writes on a restore), so it arrives through setChats rather than here.
+  let conversations = chats;
   const remember = async (value) => {
     last = value;
     await backend.setMeta(LAST_BACKUP_KEY, value);
@@ -249,20 +302,27 @@ export async function createBackupService({ backend, store, blobs, identity, ite
     get last() {
       return last;
     },
+    /** Let the backup carry conversation history, once the service exists (§9). */
+    setChats(value) {
+      conversations = value;
+    },
     async create(password) {
-      const result = await createBackup({ identity, store, blobs, password, iterations });
-      await remember({ at: result.createdAt, seq: result.seq });
+      const result = await createBackup({ identity, store, blobs, chats: conversations, password, iterations });
+      await remember({ at: result.createdAt, seq: result.seq, authored: result.authored });
       return result;
     },
     open: (file, password) => openBackup(file, password),
     async restore(backup) {
-      const result = await restoreBackup(backup, { backend, store, blobs });
+      const result = await restoreBackup(backup, { backend, store, blobs, chats: conversations });
       if (backup.id !== identity.id || !last || last.at < backup.createdAt) {
-        await remember({ at: backup.createdAt, seq: backup.messages.length });
+        await remember({ at: backup.createdAt, seq: backup.messages.length, authored: authoredIn(backup.messages) });
       }
       return result;
     },
   };
 }
+
+/** Of a list of a person's messages, the ones they wrote rather than their device. */
+const authoredIn = (messages) => messages.filter((msg) => !isAutomatic(msg.type)).length;
 
 const fromAscii = (bytes) => String.fromCharCode(...bytes);

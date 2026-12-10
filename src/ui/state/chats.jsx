@@ -23,13 +23,16 @@ export function useChats() {
   return snapshot;
 }
 
-/** One conversation, including an empty one for a person never written to. */
+/**
+ * One conversation, including an empty one for a person never written to —
+ * which the service builds, because what the first message to them will be
+ * encrypted with depends on the keys they have published, not on a default
+ * this layer could invent.
+ */
 export function useConversation(partner) {
+  const { chats } = useServices();
   const { conversations } = useChats();
-  return useMemo(
-    () => conversations.find((c) => c.partner === partner) ?? { partner, messages: [], last: null, unread: 0, state: 'open' },
-    [conversations, partner],
-  );
+  return useMemo(() => chats.conversation(partner), [chats, conversations, partner]);
 }
 
 // One object URL per decrypted attachment, shared by every component showing

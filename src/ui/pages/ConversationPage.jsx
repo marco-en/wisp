@@ -5,10 +5,16 @@
 // `author:X` would tell the trackers that an IP which does not follow X
 // publicly is very interested in X (docs/MESSAGING.md §3.1).
 //
-// Two things the interface has to be honest about in this stage: a message
-// sent when nobody who holds our log is reachable has not gone anywhere yet,
-// and a stolen device reads the whole history, because this stage has no
-// forward secrecy (§2 of MESSAGING.md, stage B).
+// Three things the interface has to be honest about: a message sent when
+// nobody who holds our log is reachable has not gone anywhere yet; which of the
+// two envelopes the next message will use, because only one of them is forward
+// secret (§14); and that a session was set up again, which is what a restore or
+// a reinstall on the other side looks like from here (§13).
+//
+// Two notices, never both: a conversation whose next message is a sealed box
+// says so, because a device taken later reads all of it. One that has moved to
+// ratcheted frames but still holds sealed history says *that* instead, because
+// the warning is then about the past and not about what is being written.
 
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
@@ -40,16 +46,17 @@ import { DisplayName, ShortId } from '../components/people.jsx';
 import { ChatComposer, MessageBubble } from '../components/chat.jsx';
 
 export function ConversationPage({ partner }) {
-  const { t, rich } = useI18n();
+  const { t, rich, fmt } = useI18n();
   const me = useMe();
   const { chats } = useServices();
   const views = useViews();
   const { scanning } = useChats();
   const conversation = useConversation(partner);
-  const { messages, state } = conversation;
+  const { messages, state, encryption, legacy, resetAt } = conversation;
   const name = views.nameOf(partner);
   const canWrite = chats.canWriteTo(partner);
   const [noticeDismissed, setNoticeDismissed] = usePersistentState('dm:noticeRead', false);
+  const [legacyDismissed, setLegacyDismissed] = usePersistentState(`dm:legacyRead:${partner}`, false);
   const end = useRef(null);
 
   // Opening a conversation reads it. Done on every change, not only on mount,
@@ -76,9 +83,19 @@ export function ConversationPage({ partner }) {
           {t('messages.noKeyNote')}
         </Alert>
       )}
-      {!noticeDismissed && (
-        <Alert severity="info" className="dm-notice" onClose={() => setNoticeDismissed(true)}>
+      {encryption === 'sealed' && !noticeDismissed && (
+        <Alert severity="warning" className="dm-notice" onClose={() => setNoticeDismissed(true)}>
           {rich('messages.encryptionNote')}
+        </Alert>
+      )}
+      {encryption === 'ratchet' && legacy && !legacyDismissed && (
+        <Alert severity="info" className="dm-legacy-notice" onClose={() => setLegacyDismissed(true)}>
+          {rich('messages.ratchetNote')}
+        </Alert>
+      )}
+      {resetAt !== null && (
+        <Alert severity="info" className="dm-reset-notice">
+          {t('messages.sessionResetNote', { date: fmt.dateTime(resetAt) })}
         </Alert>
       )}
 

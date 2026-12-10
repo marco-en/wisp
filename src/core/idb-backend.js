@@ -7,6 +7,7 @@
 //   blobMeta  { hash, bytes, lastUsed }  keyPath 'hash', loaded at startup (v2)
 //   chatMessages  { id, partner, ... }  keyPath 'id'                     (v3)
 //   strands   { id, msg }   keyPath 'id', index 'author' on msg.author   (v4)
+//   chatSessions  { id, ... }  keyPath 'id'                              (v5)
 //
 // Blob bytes and their metadata live apart so startup reads only the small
 // records, never the images.
@@ -21,8 +22,14 @@
 // device replicates can ever see one: a strand is not a person and must not
 // turn into a profile, a feed item or a name. Nothing writes it yet — it is
 // here so that stage C needs no schema upgrade (§18).
+//
+// chatSessions holds the ratchet state of stage B (src/core/sessions.js): one
+// record per pair of devices, rewritten after every frame sent or read. Losing
+// one costs a session, which re-handshakes; losing the plaintext beside it in
+// chatMessages costs the message itself, which is why that store is written
+// first (§9).
 
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 function done(request) {
   return new Promise((resolve, reject) => {
@@ -60,6 +67,7 @@ export class IdbBackend {
       if (!db.objectStoreNames.contains('strands')) {
         db.createObjectStore('strands', { keyPath: 'id' }).createIndex('author', 'msg.author');
       }
+      if (!db.objectStoreNames.contains('chatSessions')) db.createObjectStore('chatSessions', { keyPath: 'id' });
     };
     this.#db = await done(request);
     // Let a newer version of the app (in another tab) upgrade the schema.
@@ -129,6 +137,29 @@ export class IdbBackend {
     if (!ids.length) return;
     const tx = this.#db.transaction('chatMessages', 'readwrite', { durability: 'strict' });
     for (const id of ids) tx.objectStore('chatMessages').delete(id);
+    return committed(tx);
+  }
+
+  // ------------------------------------------------------ chat sessions (v5)
+
+  async loadChatSessions() {
+    return done(this.#db.transaction('chatSessions', 'readonly').objectStore('chatSessions').getAll());
+  }
+
+  async putChatSessions(records) {
+    if (!records.length) return;
+    // Strict durability: a session written back one step behind what we have
+    // already sent would make us send under a key the other side has moved
+    // past, which costs the conversation a handshake rather than a message.
+    const tx = this.#db.transaction('chatSessions', 'readwrite', { durability: 'strict' });
+    for (const record of records) tx.objectStore('chatSessions').put(record);
+    return committed(tx);
+  }
+
+  async deleteChatSessions(ids) {
+    if (!ids.length) return;
+    const tx = this.#db.transaction('chatSessions', 'readwrite', { durability: 'strict' });
+    for (const id of ids) tx.objectStore('chatSessions').delete(id);
     return committed(tx);
   }
 

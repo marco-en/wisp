@@ -1,8 +1,23 @@
 # Wisp — Messaging: DMs and group chat
 
-Status: **stage A built · stage B release 1 built** · the rest of B and C proposed · 2026-12-10
+Status: **stage A built · stage B built** · stage C proposed · 2026-12-10
 
-Stage B release 1 (§18) is the groundwork every client needs before anything writes a
+Stage B release 2 (§18) is the ratchet itself, and it is what a private message now goes
+through: every device publishes a `prekeys` bundle in its own log, a session is established
+with X3DH the first time two devices speak, and a message is a `chat` frame under a
+Double Ratchet with header encryption and lookup tags —
+[src/core/ratchet.js](../src/core/ratchet.js) for the protocol over serializable state,
+[src/core/sessions.js](../src/core/sessions.js) for this device's keys, its sessions and
+the envelope, `chatSessions` at schema v5 for where they live, and
+[src/core/chats.js](../src/core/chats.js) for the conversation over both envelopes. A
+message key is spent on first use, so the plaintext a device keeps is the only copy there
+is, and the backup carries it (§9). A sealed `dm` is still written to someone whose devices
+have published no bundle — a client running release 1 — and still read, so a conversation
+that began in stage A continues rather than breaking (§18). Tests: `test/ratchet.test.js`,
+the release 2 half of `test/stage-b.test.js`, a browser test taking a conversation through
+a real IndexedDB and back, and the messaging steps of `test/e2e/app-scenario.js`.
+
+Stage B release 1 (§18) was the groundwork every client needed before anything wrote a
 ratcheted frame: the `chat` and `prekeys` types are validated, stored, replicated and
 ignored ([src/core/feed.js](../src/core/feed.js)), the `strands` object store exists at
 schema v4 ([src/core/idb-backend.js](../src/core/idb-backend.js),
@@ -10,9 +25,8 @@ schema v4 ([src/core/idb-backend.js](../src/core/idb-backend.js),
 on every connection ([src/net/peer.js](../src/net/peer.js)), and the scoped `chave` /
 `cwant` / `cmsgs` frames have their wire format
 ([src/net/strand-frames.js](../src/net/strand-frames.js), over
-[clock.js](../src/net/clock.js), shared with gossip). Nothing writes or sends any of it.
-Tests: `test/stage-b.test.js`, the new bodies in `test/feed.test.js`, and two browser
-tests (the chat channel over real WebRTC, the strands store across a reopen).
+[clock.js](../src/net/clock.js), shared with gossip). The strands store and the scoped
+frames are still unused: they belong to stage C.
 
 Stage A is in [src/core/chat.js](../src/core/chat.js) (the payload, sealing, attachments),
 [src/core/chats.js](../src/core/chats.js) (conversations, history, sending),
@@ -74,7 +88,7 @@ respects the two-release rule for new types (§4, and §18 here).
 | Stage | What it adds | Envelope | Forward secrecy |
 |-------|--------------|----------|-----------------|
 | **A — DMs that work** *(built)* | 1:1 conversations, message requests, attachments, history | the `dm` sealed box **already accepted by every shipped client** | none |
-| **B — the ratchet** *(release 1 built: both types accepted, nothing written)* | device prekeys, X3DH, Double Ratchet, header encryption, lookup tags | new `prekeys` and `chat` types | yes, plus post-compromise security |
+| **B — the ratchet** *(built)* | device prekeys, X3DH, Double Ratchet, header encryption, lookup tags | new `prekeys` and `chat` types | yes, plus post-compromise security |
 | **C — groups and strands** | group chat, epochs, sender chains, causal order; chat moves off the public log | `chat` in per-conversation logs | as B |
 
 Stage A is worth shipping *because* the type is already validated everywhere: it needs no
@@ -159,7 +173,9 @@ both usually reachable from the same social neighbourhood.
 
 *As built: §3.1, as recommended.* A `dm` is a message in the sender's own log; a
 conversation adds the other person's logs to `setWanted` and joins no room for them
-(`Rooms#converse`), which is the private follow this needed.
+(`Rooms#converse`), which is the private follow this needed. *Release 2 put `chat` in the
+same place, and the envelope did turn out not to care: the frame carries no log id, and
+`openFrame` is given the author and the person it belongs to by its caller.*
 
 Ship **§3.1 for stage A** — it is the only thing that works with no new message type —
 and move to **strands in stage C**, when groups arrive and the volume is what makes the
@@ -227,6 +243,16 @@ replicated. So:
   long-term key is refused, since it would make two of X3DH's three agreements the same
   value. `verifyMessage` rejects a bundle the log's own device did not sign.
 
+  *As built in release 2* ([sessions.js](../src/core/sessions.js)): the keys live in `meta`
+  under `chatKeys` — the long-term `ik`, and a **ring of the three most recent prekeys**
+  with their private halves. The ring is why a sender using a bundle that has since
+  rotated is still understood; it is also the one thing that keeps an *initial* frame
+  re-derivable, so the ring's depth is what bounds that window (three rotations, about
+  ninety days). A bundle is published the first time the service opens, and again when
+  the prekey is 30 days old or when what the log says is not what this device holds —
+  which is what a restore looks like, since none of these keys are in a backup (§9). A
+  bundle whose `exp` has passed is not used; `exp` is two rotation periods out.
+
 - **No one-time prekeys.** They are the part of X3DH that needs a server to hand out
   single-use values, which §1 forbids. What they buy is replay protection for the first
   message, and **the log gives that for free**: a frame sits at one `seq` in one log, so a
@@ -253,6 +279,18 @@ on every AES-GCM operation in the session, so a frame cannot be replayed into an
 session, another conversation, or another pair of devices. Including both root ids is what
 makes the session about *people*, not keys.
 
+*As built in release 2* ([ratchet.js](../src/core/ratchet.js)): exactly this, with the
+initiator's values first in `AD` so both sides build the same 224 bytes — the raw key
+bytes, not their base64url spelling. `HKDF` is expanded to 64 bytes: the first 32 are the
+root key, the last 32 the responder's next header key, which the responder needs before it
+has ever sent. The initiator's **first** chain cannot take its header key from the root
+chain, because the responder has to read that header to learn `EK_A` and get a root key at
+all; it comes from `DH1` alone — `HKDF(DH1, salt = 0^32, ".../chat/initial-header")` — which only
+the holder of `IK_A` or of `SPK_d`'s private half can compute. A session is per **pair of
+devices**, keyed `${remoteDevice}:${role}`; when two devices start one at the same moment
+`prefer()` picks the session whose initiator has the smaller device id, so both sides
+choose the same one without talking about it.
+
 ### 4.4 The ratchet
 
 Standard Double Ratchet, with header encryption, which Wisp wants anyway (§5 here):
@@ -269,6 +307,15 @@ Standard Double Ratchet, with header encryption, which Wisp wants anyway (§5 he
   chain: at most **2000**, discarded after **30 days**, whichever comes first. The cap is
   what stops a peer forcing unbounded derivation; the expiry is what makes "old frames
   stop being readable" true rather than aspirational (§10 here).
+
+*As built in release 2*: the DH ratchet is Signal's `DHRatchetHE` — on a header that opens
+under `nhkr`, the receiving chain is derived first, then a fresh `dhs` and the sending
+chain, so the next frame out carries the new key. The symmetric ratchet is one 52-byte
+HKDF expansion per step, cut into message key, nonce and tag in that order. Skipped keys
+are stored with the chain they came from and the time they were derived; `pruneSkipped`
+enforces both the cap and the expiry on every step, oldest first. A chain counter stops at
+2²⁴ − 1, the width the header gives it. Group sender chains (§4.5) are not built: they are
+stage C.
 
 ### 4.5 Group keys: epochs and sender chains
 
@@ -326,7 +373,10 @@ so validation is the code already written:
   per chain into an index, so dispatch is a map lookup. A tag that matches nothing, from
   an author whose session we know, is looked for by stepping that chain up to the skipped
   cap; anything else is ignored and counted. Tags are pseudorandom and change every frame,
-  so an observer cannot even cluster two frames into one conversation.
+  so an observer cannot even cluster two frames into one conversation. *As built in
+  release 2, with one addition the plan did not have: every frame that matches no tag is
+  also tried as a handshake, at the cost §11 sets out, because a handshake has no tag we
+  could have precomputed.*
 - **Padding.** The payload is padded to the next of **256, 1024, 4096, 9000** bytes, so
   length says almost nothing. A typical line of chat is indistinguishable from any other.
 - **Payload** (CBOR or JSON, decided with the stack question in §14):
@@ -350,6 +400,24 @@ trusted beyond its shape — it is opaque bytes to everyone but a member.
 are refused because they would make dispatch ambiguous for whichever receiver they collide
 for, and cost nothing to catch here.*
 
+*As built in release 2*, a `chat` frame is written and read, and the header is **binary**
+rather than JSON — 38 bytes, or 70 with an ephemeral: `dh` (32) ‖ `pn` (u24) ‖ `n` (u24)
+‖ optional `e` (32). Sealed with AES-GCM that is 54 or 86, which is the range release 1
+already validates; as base64url, 72 or 115 characters. The nonce is derived from the
+message number rather than carried, as in §4.4, which is what makes the smaller form fit.
+`g` is absent because groups are stage C. The header's `AD` is the session's, and the
+header's own plaintext is checked against the counter the receiver tried it at, so a
+header cannot be moved to another position in the chain. `w` wraps a random content key
+under the message key — one more layer than strictly needed for a 1:1, but it is what
+lets one `c` serve every entry in `k`, and §4.5's groups will want it too. `c` is
+AES-GCM under that content key with an **all-zero nonce and no additional data**, which is
+safe precisely because the content key is random and used once; everything that binds the
+frame to a session, a conversation and a pair of devices is already bound in `w` and `h`.
+The payload is JSON — `{ v, from, to, ts, text?, images? }`, the stage A fields plus `v`
+— and `from` is checked against the author's identity after decryption. Padding is not
+built: a `chat` frame is as long as its content, exactly as a stage A `dm` is, and §20
+keeps it as a limit.
+
 ## 6. Conversations
 
 ### 6.1 One to one
@@ -362,6 +430,11 @@ convoId = base64url(SHA-256("p2p-social/v1/convo/dm/" + idLow + "/" + idHigh))
 
 so both sides compute the same id with no negotiation, and the id reveals the pair only to
 someone who already guessed it.
+
+*As built in release 2* as `convoIdOf` in [ratchet.js](../src/core/ratchet.js), and used
+for one thing: it is the last field of a session's additional data (§4.3), which is what
+stops a frame being replayed into a different pair of people. Notes to self are the pair of
+one id with itself, and work without a special case.
 
 ### 6.2 Groups
 
@@ -481,10 +554,16 @@ sized, placeholder generated — and then diverge:
 
 ## 9. Local state, history and backup
 
-*As built, two of the four below: `chatMessages` in stage A, plus the meta keys
+*As built, three of the four below: `chatMessages` in stage A, plus the meta keys
 `chatScan` (how far each log has been read) and `chatState` (read marks, accepted and
-declined conversations); and `strands` in stage B release 1, at schema v4, empty until
-stage C writes it. `chatSessions` arrives with the ratchet in release 2.*
+declined conversations, and from release 2 the session resets of §13); `strands` in stage
+B release 1, at schema v4, empty until stage C writes it; and `chatSessions` in release 2,
+at schema v5, holding exactly what the table says — ratchet state, skipped keys and, in
+memory only, the precomputed tag window, since recomputing 256 HMACs on open is cheaper
+than storing them. A `chats` store is not built: a 1:1's membership is the pair of root
+ids, and its settings live in `chatState`; it is groups that will need a store of their
+own. Writes to `chatSessions` use `durability: 'strict'`, because a session that the
+browser forgot after sending is a session whose chain the peer has moved past.*
 
 Four new IndexedDB stores (schema v3, §9):
 
@@ -518,6 +597,19 @@ the same place a key change is (§13 here). A backup is therefore the only prote
 against losing a conversation with a browser profile, and the Backup card should say what
 it is protecting now that it protects more.
 
+*As built in release 2* ([backup.js](../src/core/backup.js)): the backup file is at
+**version 2**, and reads both 1 and 2 — a v1 file restores as it always did, with no
+conversations. A v2 manifest gains a `chats` section carrying the opened messages and the
+hashes of their attachments, and those hashes join the blob list, so a restore brings back
+the pictures in a conversation as well as its words. No key of §4.2 and no ratchet state
+goes in, so a restore is exactly as §9 describes it: history returns, every session starts
+again, and §13's notice says so. One consequence worth naming: a restored device publishes
+a new `prekeys` bundle at startup, which is a message of its own in its log. That made two
+truthful-looking signals false — "this backup is out of date" and "restoring will replace
+N messages of yours" both counted it — so both now count **authored** messages, the ones a
+person wrote, and `isAutomatic` in [devices.js](../src/core/devices.js) says which types
+do not count.
+
 ## 10. Deletion, and messages that really disappear
 
 §11's "deletes are best effort" is true of posts and cannot be fixed: a public message
@@ -534,6 +626,14 @@ So:
 key that opens it both stay. What is built is "Remove from this device", which removes the
 plaintext and stops this device reading those messages again — and says, in the dialog,
 that the sealed messages stay in the logs they belong to.*
+
+*As built in release 2, that dialog tells the truth it could not tell before: a ratcheted
+message removed here can never be read again, by anyone, because the key that opened it was
+spent and is gone. It says both halves, because a conversation can hold both: a ratcheted
+message is gone for good, and an older sealed one stays in the logs it belongs to, yours
+and theirs, because an append-only log cannot forget. Retention, delete-for-me as a
+per-message action, and `kind: "remove"` are not built: removing a conversation is the one
+deletion there is, and it is now complete for everything ratcheted.*
 
 - **Retention** is per conversation: keep everything (default), or discard plaintext and
   keys after 24 hours, 7 days, or 30 days. Set by either side, applying to its own copy;
@@ -563,6 +663,18 @@ set, so their frames do not reach you at all.
   dropped before decryption is attempted.
 - **Rate limits** per sender per conversation, so a member cannot flood a group's room.
 
+*As built in release 2*: message requests work for a ratcheted first frame exactly as they
+do for a sealed one — a first `chat` from someone you do not follow lands in requests, and
+accepting is what starts fetching anything of theirs. The contact code and the per-sender
+rate limits are not built. What a stranger's frame actually costs is worth being exact
+about, since release 2 is the first release where a client reads frames it cannot open:
+tag windows first, which is a map lookup; then, because any frame may be a handshake
+(including from a device we already know — see §4.3), one AES-GCM header-open attempt per
+key entry per prekey in the ring, at most three. The X25519 agreement each of those needs
+is derived once per `(their key, our prekey)` pair and cached, so it is not paid per frame.
+A frame from a device that has published no bundle costs nothing at all: there is nothing
+to try.
+
 ## 12. Multi-device
 
 What §3.2 left for later, now concrete:
@@ -583,6 +695,21 @@ What §3.2 left for later, now concrete:
   removal rather than leaving it silent.
 - A device removed while offline cannot be made to forget anything. As with a stolen key
   (§3.2), the window is until the removal reaches the others.
+
+*As built in release 2*: addressing is as described. `targetsOf` collects every active
+device of the partner that has published an unexpired bundle, then every active device of
+our own except this one, capped at `LIMITS.chatKeys`; partner devices come first, so if
+the cap ever bites it is our own copies that are dropped and not the message. A message from a
+one-device person to a two-device one therefore carries two entries — one per device of
+theirs — and the answer from either of their devices also carries two: one for us, and one
+for the other device of their own, which is how the phone sees what the laptop sent. The
+two steps pairing gains are **half built**: the new device does
+publish `prekeys` in its own log and does establish its own sessions, so it can send and
+receive at once; handing over `chats` and `chatMessages` is not built, so a newly paired
+device starts with the history it can read from the logs — stage A's sealed `dm`s — and
+nothing of what was ratcheted before it existed. A restore from backup is the way to move
+history today. Rolling epochs and re-handshaking on device removal is also not built; it
+needs the group machinery of §4.5.
 
 ## 13. Verification, and when keys change
 
@@ -608,6 +735,18 @@ The last row is the one no server-based messenger can offer, and the one that ma
 forked log is evidence of a cloned identity or a tampering attempt, and the store already
 detects it.
 
+*As built in release 2*, rows two and three. A rotated prekey shows nothing, and is
+understood by a sender still holding the old bundle (§4.2). A session reset is detected as
+the table says — a handshake that does not continue the old chain — and concretely as a
+device's **messaging key changing** under a session we already hold: on either side, the
+one that sends or the one that opens the new handshake. It is recorded per conversation in
+`chatState` with its date, and the conversation shows a notice saying that the other
+person's device started a new session on that date and that messages before it cannot be
+read on a new device. The notice is not dismissible, because unlike the stage A note it is
+about something that happened rather than about how the software works; it is cleared only
+by forgetting the conversation. Row one, the new-device notice, and row four, refusing to
+send into a fork, are not built.
+
 ## 14. Interface
 
 - A **Messages** section in the navigation ([src/ui/layout/navigation.jsx](../src/ui/layout/navigation.jsx)), with a conversation list,
@@ -621,6 +760,15 @@ detects it.
 - **Stage A says what it is.** A one-line, dismissible note in every conversation:
   messages are encrypted end to end, and a stolen device can read the whole history. It
   comes down in stage B.
+
+  *As built in release 2*: it comes down per conversation, not all at once, because which
+  envelope a conversation uses depends on the other person's client. A conversation that is
+  ratcheting shows no warning. One that is not — because this person's devices have
+  published no prekeys — keeps the stage A note, now worded as what it is: not forward
+  secret, and why. A conversation that *is* ratcheting but has sealed messages earlier in
+  it shows a third, dismissible line saying the older messages are the ones a stolen device
+  could still read. The three are mutually exclusive, and the conversation's `encryption`
+  and `legacy` are what the screen reads, so the interface never has to know about X3DH.
 - Group screens show members with their short ids, who may add and remove, when the epoch
   last changed, and any merged concurrent change (§6.2 here).
 - **The §10 boundary holds**: `src/core/` and `src/net/` stay free of the interface, so
@@ -641,6 +789,11 @@ detects it.
 
 The bottom two rows are the argument for stage B, and the second row is the argument for
 stage C.
+
+*As built in release 2*, the bottom two rows hold, which is what stage B was for: a stolen
+device gives up the history it still has and nothing before a spent key or after the next
+round trip, and an archive of replicated ciphertext opens for nobody, ever. The "minus size"
+in row two does not hold, because padding is not built (§20).
 
 ## 16. Threat model additions
 
@@ -679,6 +832,11 @@ Rows for §11:
 | Retention | keep · 24 h · 7 d · 30 d | per conversation, per side |
 | Chat text | 4000 chars | the post limit (§4.1) |
 
+*As built in release 2*: the key-entry cap, the tag width, the precomputed window, the
+skipped cap and expiry, the prekey rotation and the text limit are all as above. A prekey's
+`exp` is two rotation periods, sixty days, and three are kept (§4.2). The padding buckets
+are not built (§20); the group, epoch and room parameters are stage C.
+
 ## 18. Rollout
 
 `prekeys` and `chat` are new types, and §4's rule is unforgiving: a client that does not
@@ -691,7 +849,8 @@ So, in order:
 1. **Release 1** *(built)*: accept, store, replicate and ignore `prekeys` and `chat`.
    Nothing writes either. This is also when the `strands` store and the scoped
    `chave`/`cwant` frames land, unused.
-2. **Release 2**: devices publish `prekeys`; sessions are established; `chat` is written.
+2. **Release 2** *(built)*: devices publish `prekeys`; sessions are established; `chat` is
+   written.
 3. Stage A can ship **before either**, because `dm` is already accepted everywhere.
 
 *As built, release 1 is four things and no behaviour:*
@@ -719,10 +878,37 @@ So, in order:
   what had to land early, because a negotiated channel the other side never creates
   swallows every frame sent to it.*
 
-Stage A conversations do not carry into stage B: a sealed-box history stays readable
-locally, and the conversation re-establishes as a ratcheted session, shown as a session
-reset (§13 here). Pretending otherwise would mean keeping the non-forward-secret path alive
-for ever, which is the thing being fixed.
+*As built, release 2 is five things and the behaviour release 1 was clearing room for:*
+
+- *[ratchet.js](../src/core/ratchet.js) — X3DH and the Double Ratchet as pure functions
+  over serializable state, with no knowledge of the store, the identity or the log. It
+  takes a session and a header and returns a new session and a key; everything about who
+  may speak to whom is somebody else's problem. That is what makes it testable against
+  Signal's own specification rather than against the app.*
+- *[sessions.js](../src/core/sessions.js) — the part that does know: this device's
+  messaging keys and prekey ring, when to publish a bundle, which devices a message is
+  addressed to, which sessions a frame might belong to, and what to persist. `seal` returns
+  a `chat` body or null; `openFrame` returns the plaintext, `notOurs`, or `noKeys`. Both
+  commit a spent message key even when what comes out of it is junk, because "read once"
+  has to be true of a frame that fails to parse too.*
+- *The ratchet made an injected dependency. `Chats` takes a `sessions` or takes nothing,
+  and `Chats` without one **is** a release-1 client: it writes `dm`, reads `dm`, and knows
+  nothing of `chat`. That is not a test seam — it is how a conversation with somebody
+  running yesterday's build works, and it is why all of stage A's tests still run
+  unchanged.*
+- *Storage and backup: `chatSessions` at schema v5 in both backends, and backup file
+  version 2 carrying conversations and their attachments (§9).*
+- *The interface: the three notices of §14, the session reset of §13, `chat.noDevice`
+  beside the existing refusals, and the seven catalogues saying all of it.*
+
+Which envelope a message goes in is decided per conversation, per message, by whether the
+other person's devices have published a usable bundle: `chat` when they have, `dm` when
+they have not. A conversation can therefore start sealed and continue ratcheted, and the
+screen says which it is. Stage A conversations do not carry into stage B: a sealed-box
+history stays readable locally, and the conversation establishes a ratcheted session, shown
+as §13's notice when it replaces a session we had and as the §14 legacy line when it
+follows a sealed history. Pretending otherwise would mean keeping the non-forward-secret
+path alive for ever, which is the thing being fixed.
 
 ## 19. Tests
 
@@ -757,7 +943,18 @@ For stages B and C:
   a mismatched `AD`; ratchet chains agreeing through reordering, through a gap inside the
   skipped cap, and refusing past it; a message key unusable twice; tags matching only
   their own chain; header decryption failing on the wrong key; padding round-tripping to
-  the exact bucket.
+  the exact bucket. *Built in `test/ratchet.test.js`, all but the padding: X3DH agreeing
+  on both sides and for two devices of one person; the ephemeral present in the first
+  header and gone from the second, at the header lengths §5 claims; a handshake opening
+  nothing under other additional data or against a prekey this device never published; a
+  stranger holding every public value in the exchange getting nowhere; the root key
+  changing over six round trips; frames read out of order and no key usable twice; a gap
+  past the precomputed window found only on the deep pass, with the skipped store holding
+  exactly the keys in between; a chain ending while keys from it are still outstanding;
+  header keys, header counters and additional data each isolating a session from its
+  neighbour; two devices starting a session in the same instant converging on one by
+  `prefer`; a session with no sending chain never being chosen to send on; and a note to
+  self.*
 - `chat`: body validation, exact field sets, duplicate tags refused, 16 KB and entry caps;
   `from` not matching the log's identity refused after decryption; a frame relabelled into
   another conversation refused by `AD`. *The first three are built in
@@ -765,7 +962,19 @@ For stages B and C:
   about: a log carrying both new types replicating whole, nothing in `views` or the
   conversation list changing because of them, a bundle signed by the wrong key refused,
   the strands store invisible to everything that reads the replicated logs, and the scoped
-  frames chunking, batching and dropping junk.*
+  frames chunking, batching and dropping junk. The rest is built in release 2, in the same
+  file: a bundle published once and rotated when it is due, and a rotated prekey still
+  understood by a sender holding the old one; a frame that `isValidBody` accepts, with the
+  field lengths §5 claims, and the sender's own copy of what they wrote; a conversation
+  both ways, and the same conversation falling back to a sealed `dm` for someone whose
+  client cannot ratchet; a sealed history continuing as a ratcheted one; writing refused
+  with a reason when there is no bundle and when the partner is not a person; a stranger
+  replicating every frame, reading none and starting no session; a `from` that does not
+  match the log refused after it has opened; a frame unreadable a second time after its
+  plaintext is thrown away; a message addressed to both of a person's devices and answered
+  from one of them; a first frame waiting as a request; a frame held until the `device`
+  message that says whose it is arrives, and opening then; a restore producing a session
+  reset; and a backup carrying conversations and their pictures but no ratchet state.*
 - `groups`: an epoch distributed to every device; a member added and removed, with the
   removed member unable to read the next epoch and the room hash changed; two concurrent
   membership changes merging by the §6.2 rule; a sender key held by one member failing to
@@ -777,14 +986,23 @@ For stages B and C:
 - `delivery`: delivered state derived from clocks alone; retention discarding plaintext and
   keys, after which the ciphertext does not open; a skipped key expiring.
 - `backup`: history and attachments round-tripping; ratchet state deliberately absent; a
-  restore producing a session reset rather than reusing keys.
+  restore producing a session reset rather than reusing keys. *Built, in
+  `test/stage-b.test.js` beside the rest; `test/backup.test.js` holds the v1 files still
+  reading and the counts the Backup card shows.*
 - `spam`: a frame from outside the replication set never arriving; a first frame landing in
   requests with no images fetched; a contact code admitting exactly one; a blocked sender
   dropped before decryption.
 - End to end (`test/e2e/`): two browsers exchanging a DM through a conversation room with
   no tracker in common for the global room; a three-browser group with one member offline
   receiving on return; an attachment that a fourth, non-member browser cannot fetch even
-  knowing the hash.
+  knowing the hash. *What is built in release 2 is stage A's messaging scenario, now
+  ratcheted: the app's own conversations go through `chat`, the screen shows no
+  not-forward-secret warning, the third browser replicating the frame sees a body of
+  nothing but `k` and `c`, and a backup taken and restored brings the conversation back.
+  `test/browser/core.js` adds the one property only a real browser can show — a ratcheted
+  conversation surviving both browsers closing: the sessions come back out of IndexedDB,
+  the history is still there, and the next message continues the chain rather than starting
+  a new one.*
 
 ## 20. Known limits
 
@@ -803,6 +1021,29 @@ For stages B and C:
   wants a different shape — a log and followers, which Wisp already is.
 - **No multi-device ratchet state sync**: each device is its own participant, so "seen on
   my phone" is not a thing any device can know about another.
+
+*Release 2 adds four of its own:*
+
+- ***No padding yet.** §5 and §17 describe four buckets; a `chat` frame as built is as long
+  as its content, so its length still says roughly how much was written — the one piece of
+  metadata stage A leaked that stage B was meant to take away. It is a change inside the
+  payload, so it can land in any later release without touching the envelope.*
+- ***The initial message's forward secrecy is bounded by the prekey ring.** Until a session
+  has had one round trip, the only thing protecting its first frame is a prekey this device
+  still holds; three rotations later it does not, and the frame is noise to everyone. So the
+  bound is about ninety days, not perfect. One-time prekeys are the usual fix and need a
+  server to hand them out one at a time.*
+- ***Frames waiting for context are held in memory only.** A frame arriving before the
+  `device` message that says whose log it is cannot have its additional data built, so it is
+  held — at most 64 of them, retried whenever a `device` or `prekeys` message arrives. The
+  scan marker moves past it all the same, so a reload in that window gives up on it for
+  good. It is the same shape as stage A's deferred payloads, and the same answer: the window
+  is one pass of one peer's logs, and the sender is told nothing, so a message lost this way
+  looks to them like a message not yet read. Making `chatScan` wait on the oldest held frame
+  would fix it and is the obvious next change.*
+- ***A device paired after a conversation started sees none of it.** §12: history hand-over
+  is not built, so the new device reads what the logs still hold and nothing that was
+  ratcheted before it existed.*
 
 ## 21. Open decisions
 
@@ -824,8 +1065,22 @@ For stages B and C:
 - ~~**MAX_RECIPIENTS = 8** in `crypto.js` caps stage A's group DMs at 8.~~ *Settled by
   building: stage A is one-to-one only, and group chat waits for stage C rather than
   arriving without a ratchet.*
-- **Payload encoding**: CBOR would save perhaps 20% over JSON inside the ciphertext and
-  adds the first dependency to `src/core`. Belongs with the stack question (§14).
+- ~~**Payload encoding**: CBOR would save perhaps 20% over JSON inside the ciphertext and
+  adds the first dependency to `src/core`.~~ *Settled by building: the payload is JSON, as
+  stage A's is, and `src/core` still has no dependencies. The 20% was the argument for CBOR
+  and padding is the argument against caring: once a frame is padded to a bucket, a smaller
+  payload buys nothing. The **header** is where bytes mattered, and that is binary (§5).*
+- ***New in release 2: how deep the prekey ring should be*** *(§4.2, three keys). Each key
+  kept is a sender whose stale bundle still works — someone who has been offline for a
+  rotation period, which in a network with no server is normal rather than exceptional. Each
+  key kept is also a first frame that stays re-derivable, so the ring's depth is exactly the
+  trade between delivering an old sender's message and the forward secrecy of an initial
+  one. Three is a guess at that trade and not a measurement.*
+- ***And whether a restore should tell its own side.*** *A restored device has no sessions,
+  so it emits no reset: the peer sees §13's notice and the person who restored sees none,
+  although their conversations are about to re-handshake and their history ends where the
+  backup did. Saying so where the backup was restored, rather than in each conversation,
+  is probably the right place — but "probably" is why it is here.*
 - **Typing indicators and read receipts** cost a frame each and leak timing. Proposed:
   receipts off by default, typing indicators only within a conversation already open on
   both sides — or not at all.
