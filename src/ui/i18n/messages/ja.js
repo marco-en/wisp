@@ -510,4 +510,11 @@ export const messages = {
   'errors.chat.tooLong': 'このメッセージは長すぎて一度に暗号化できません。文字数か画像を減らしてください。',
   'errors.chat.empty': '送るものがありません。',
   'errors.chat.badAttachment': '添付を保存できませんでした。',
+  'errors.chat.groupName': 'グループには名前が必要です（{max} 文字以内）。',
+  'errors.chat.groupEmpty': 'グループには自分以外の人が必要です。',
+  'errors.chat.groupFull': 'このグループは満員です。あと一人でも 1 通のメッセージに収まりません。',
+  'errors.chat.notAdmin': 'これはこのグループの管理者だけができます。',
+  'errors.chat.notMember': 'あなたが参加しているグループではありません。',
+  'errors.chat.notInGroup': 'この人はこのグループにいません。',
+  'errors.chat.leaveInstead': '自分を外すには、グループを退出してください。',
 };

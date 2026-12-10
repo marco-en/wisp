@@ -47,6 +47,7 @@ import { b64url, fromB64url, isB64url, randomBytes } from './encoding.js';
 import { PUBLIC_KEY_LENGTH, agree, gcmDecrypt, gcmEncrypt, generateX25519 } from './crypto.js';
 import { Emitter } from './emitter.js';
 import { LIMITS, signPrekeyClaim } from './feed.js';
+import { CONTENT_NONCE, openContent, sealContent } from './chat.js';
 import { linkDevices } from './devices.js';
 import {
   STATE_VERSION,
@@ -68,19 +69,6 @@ export const PREKEY_ROTATE_MS = 30 * 24 * 60 * 60 * 1000;
 export const PREKEY_LIFETIME_MS = 2 * PREKEY_ROTATE_MS;
 /** Prekeys kept with their private halves, so a sender using an older bundle still gets through. */
 export const PREKEY_RING = 3;
-
-const CONTENT_NONCE = new Uint8Array(12); // the content key is random and used once
-const NO_AD = new Uint8Array(0);
-
-/**
- * `c` carries no additional data on purpose. A receiver unwraps the content key
- * before it knows which conversation the frame belongs to — that is in the
- * payload — so binding `c` to a conversation id would make the frame
- * undecryptable by the very device it was addressed to. What stops a frame
- * being relabelled is the payload's own `from`, checked against the person the
- * log belongs to after decryption (§5), and the per-session wrapping of `w`.
- */
-const sealContent = (contentKey, plaintext) => gcmEncrypt(contentKey, CONTENT_NONCE, plaintext, NO_AD);
 
 /** The latest `prekeys` bundle in a device's log, or null. Latest message wins (§4.2). */
 export function bundleOf(store, device) {
@@ -190,6 +178,26 @@ export class Sessions extends Emitter {
     return this.targetsOf(partner, options).some((target) => target.device !== this.#identity.author);
   }
 
+  /**
+   * The devices a frame for several people is addressed to: every device of
+   * each of them that has published a usable bundle, plus our own other
+   * devices, each one once and never our own log. This is what a group's
+   * control frames are addressed to (§4.5), and the order is the order given,
+   * so a cap that bites drops our own copies last.
+   */
+  targetsFor(people, { now = Date.now() } = {}) {
+    const seen = new Set([this.#identity.author]);
+    const targets = [];
+    for (const person of [...people, this.#identity.id]) {
+      for (const target of bundlesOf(this.#store, person, { now })) {
+        if (seen.has(target.device)) continue;
+        seen.add(target.device);
+        targets.push(target);
+      }
+    }
+    return targets;
+  }
+
   // ------------------------------------------------------------ writing
 
   /**
@@ -202,6 +210,33 @@ export class Sessions extends Emitter {
   async seal(partner, plaintext, { now = Date.now() } = {}) {
     const targets = this.targetsOf(partner, { now });
     if (!targets.some((target) => target.device !== this.#identity.author)) return null;
+    const body = await this.#sealChunk(targets, plaintext, now);
+    if (!body) return null;
+    await this.persist();
+    return body;
+  }
+
+  /**
+   * As `seal`, for a frame that has to reach several people: a group's control
+   * frames, which carry an epoch and a sender chain key to every member device
+   * (§4.5). One body per `LIMITS.chatKeys` devices, so a small group costs one
+   * message in our log and a large one a handful.
+   *
+   * @returns {Promise<Array<{ k, c }>>} empty when nothing could be addressed.
+   */
+  async sealMany(people, plaintext, { now = Date.now() } = {}) {
+    const targets = this.targetsFor(people, { now });
+    const bodies = [];
+    for (let at = 0; at < targets.length; at += LIMITS.chatKeys) {
+      const body = await this.#sealChunk(targets.slice(at, at + LIMITS.chatKeys), plaintext, now);
+      if (body) bodies.push(body);
+    }
+    if (bodies.length) await this.persist();
+    return bodies;
+  }
+
+  /** One `chat` body: the payload once under a content key, that key per device. */
+  async #sealChunk(targets, plaintext, now) {
     const contentKey = randomBytes(32);
     const c = b64url(await sealContent(contentKey, plaintext));
     const k = [];
@@ -213,9 +248,7 @@ export class Sessions extends Emitter {
       const ad = fromB64url(state.ad);
       k.push({ t: sent.tag, h: sent.h, w: b64url(await gcmEncrypt(fromB64url(sent.mk), fromB64url(sent.nonce), contentKey, ad)) });
     }
-    if (!k.length) return null;
-    await this.persist();
-    return { k, c };
+    return k.length ? { k, c } : null;
   }
 
   // ------------------------------------------------------------ reading
@@ -301,7 +334,7 @@ export class Sessions extends Emitter {
     let plaintext;
     try {
       const contentKey = await gcmDecrypt(fromB64url(read.mk), fromB64url(read.nonce), fromB64url(item.w), ad);
-      plaintext = await gcmDecrypt(contentKey, CONTENT_NONCE, fromB64url(body.c), NO_AD);
+      plaintext = await openContent(contentKey, fromB64url(body.c));
     } catch {
       // The entry was ours — its tag and header matched — but what it wraps is
       // not what it claims. The message key is spent either way: that is what

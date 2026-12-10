@@ -34,14 +34,37 @@ import {
   HASH_LENGTH,
   decryptBytes,
   encryptBytes,
+  gcmDecrypt,
+  gcmEncrypt,
   hashB64url,
   open,
   randomContentKey,
   seal,
 } from './crypto.js';
 import { IMAGE_TYPES, LIMITS, isAuthorId } from './feed.js';
+import { MAX_MEMBER_DEVICES, isEpoch } from './epochs.js';
+
+/** The width a chain counter has in a frame's header (ratchet.js). */
+const MAX_CHAIN_COUNTER = 2 ** 24 - 1;
 
 export const PAYLOAD_VERSION = 1;
+
+/**
+ * A failure with something to say to the person. Carries a `code` the
+ * interface translates (DESIGN.md §10); the English message is the fallback.
+ *
+ * It lives here rather than with the conversation service because two services
+ * raise it now — conversations and groups — and neither should have to import
+ * the other to say "no".
+ */
+export class ChatError extends Error {
+  constructor(message, code, params = {}) {
+    super(message);
+    this.name = 'ChatError';
+    this.code = code;
+    this.params = params;
+  }
+}
 
 // Stage B's payload, inside a ratcheted frame rather than a sealed box
 // (docs/MESSAGING.md §5):
@@ -55,6 +78,31 @@ export const PAYLOAD_VERSION = 1;
 // its order from a field that is about to move. Both are claims, so the sort
 // time is the earliest of them and of when this device saw the frame.
 export const FRAME_VERSION = 2;
+
+// Stage C's payloads (docs/MESSAGING.md §5), in the same ratcheted frame.
+// There are two of them, and which one a frame holds depends on the chain that
+// opened it rather than on anything in the frame:
+//
+//   a group message, under the sender's chain for the epoch (§4.5):
+//     { v: 3, from, g, ts, clk?, text?, images? }
+//
+//   a control frame, over a pairwise session (§4.4):
+//     { v: 3, from, ts, kind, g, … }
+//
+// `g` is the group, and it takes `to`'s place: a group message is addressed to
+// a conversation, not to a person. A control frame names no recipient either —
+// what it is addressed to is the set of key entries beside it, and what makes
+// it ours is that one of them opened. `from` is checked against the person
+// whose log the frame sits in, exactly as in stage A and B, and that is what
+// stops a member putting words in another member's mouth (§4.5).
+//
+// `clk` is the vector clock of §6.3: a sparse map from a member device's
+// **index** in the epoch to the last frame number read from it. Indices, not
+// 43-character ids, which is what keeps a 128-device clock near 400 bytes.
+export const GROUP_VERSION = 3;
+
+/** What a control frame does. Everything else about a group is an epoch (§6.2). */
+export const CONTROL_KINDS = Object.freeze(['keys', 'epoch']);
 
 // A sealed box's ciphertext may be LIMITS.sealedCiphertextLength base64url
 // characters (feed.js), which is 3/4 as many bytes, and AES-GCM adds its tag:
@@ -176,7 +224,91 @@ export function isFramePayload(payload) {
   );
 }
 
+/**
+ * A vector clock as it travels (§6.3): `{ "<index>": n }`, at most one entry
+ * per member device the epoch knows of, every index inside the epoch and every
+ * number inside what a header can carry.
+ */
+export function isClock(clk) {
+  if (!isPlainObject(clk)) return false;
+  const entries = Object.entries(clk);
+  if (entries.length > MAX_MEMBER_DEVICES) return false;
+  return entries.every(
+    ([at, n]) =>
+      /^(0|[1-9][0-9]{0,2})$/.test(at) &&
+      Number(at) < MAX_MEMBER_DEVICES &&
+      Number.isInteger(n) &&
+      n >= 0 &&
+      n <= MAX_CHAIN_COUNTER,
+  );
+}
+
+/**
+ * A decrypted group message. As untrusted as every other payload: a frame that
+ * opens is a frame from a member of the group, which is not the same as a
+ * frame worth believing.
+ */
+export function isGroupPayload(payload) {
+  return (
+    hasExactKeys(payload, ['v', 'from', 'g', 'ts'], ['clk', 'text', 'images']) &&
+    payload.v === GROUP_VERSION &&
+    isAuthorId(payload.from) &&
+    isAuthorId(payload.g) && // a group id is a SHA-256, so the same encoding
+    Number.isSafeInteger(payload.ts) &&
+    payload.ts >= 0 &&
+    (payload.clk === undefined || isClock(payload.clk)) &&
+    (payload.text !== undefined || payload.images !== undefined) &&
+    (payload.text === undefined || isText(payload.text, CHAT_LIMITS.textLength)) &&
+    (payload.images === undefined || isImageList(payload.images))
+  );
+}
+
+/**
+ * A decrypted control frame: the one kind of payload that is not something a
+ * person wrote. `keys` carries a whole epoch and the sender's chain key for
+ * it; `epoch` asks for a chain key that never arrived.
+ */
+export function isControlPayload(payload) {
+  if (!isPlainObject(payload) || payload.v !== GROUP_VERSION || !CONTROL_KINDS.includes(payload.kind)) return false;
+  if (!isAuthorId(payload.from) || !isAuthorId(payload.g)) return false;
+  if (!Number.isSafeInteger(payload.ts) || payload.ts < 0) return false;
+  if (payload.kind === 'keys') {
+    return (
+      hasExactKeys(payload, ['v', 'from', 'ts', 'kind', 'g', 'epoch'], ['ck']) &&
+      isEpoch(payload.epoch) &&
+      // Absent when the sender has no chain in the epoch it is describing,
+      // which is what a member announcing its own departure looks like.
+      (payload.ck === undefined || isB64url(payload.ck, CONTENT_KEY_LENGTH))
+    );
+  }
+  return (
+    hasExactKeys(payload, ['v', 'from', 'ts', 'kind', 'g', 'e']) &&
+    Number.isInteger(payload.e) &&
+    payload.e >= 1 &&
+    payload.e <= 0xffffffff
+  );
+}
+
 // ---------------------------------------------------------------- sealing
+
+/** The payload of a group message, with the empty parts left out. */
+export function groupPayloadOf({ from, g, text = '', images = [], clk = null, ts = Date.now() }) {
+  const payload = { v: GROUP_VERSION, from, g, ts };
+  const trimmed = text.trim();
+  if (trimmed) payload.text = trimmed;
+  if (images.length) payload.images = images;
+  if (clk && Object.keys(clk).length) payload.clk = clk;
+  if (!isGroupPayload(payload)) throw new TypeError('invalid group message');
+  return payload;
+}
+
+/** The payload of a control frame: `{ kind: 'keys', epoch, ck? }` or `{ kind: 'epoch', e }`. */
+export function controlPayloadOf({ from, g, kind, ts = Date.now(), ...rest }) {
+  const payload = { v: GROUP_VERSION, from, ts, kind, g, ...rest };
+  for (const field of Object.keys(payload)) if (payload[field] === undefined || payload[field] === null) delete payload[field];
+  if (!isControlPayload(payload)) throw new TypeError('invalid control frame');
+  return payload;
+}
 
 /** The payload for a message from `from` to `to`, with the empty parts left out. */
 export function payloadOf({ from, to, text = '', images = [] }) {
@@ -200,6 +332,21 @@ export function framePayloadOf({ from, to, text = '', images = [], ts = Date.now
 
 /** The padded plaintext of a payload, and so the size the box will hold. */
 export const plaintextOf = (payload) => pad(utf8(canonicalize(payload)));
+
+// ---------------------------------------------------------------- the content key
+//
+// Every ratcheted frame encrypts its payload once under a random content key
+// and wraps that key per key entry (§5). `c` carries no additional data and an
+// all-zero nonce, which is safe precisely because the content key is random
+// and used once — and necessary, because a receiver unwraps it before it knows
+// which conversation the frame belongs to. Everything that binds a frame to a
+// session, a group, an epoch and a sender is bound in `w` and `h`.
+
+export const CONTENT_NONCE = new Uint8Array(12);
+const NO_AD = new Uint8Array(0);
+
+export const sealContent = (contentKey, plaintext) => gcmEncrypt(contentKey, CONTENT_NONCE, plaintext, NO_AD);
+export const openContent = (contentKey, ciphertext) => gcmDecrypt(contentKey, CONTENT_NONCE, ciphertext, NO_AD);
 
 /**
  * The body of a `dm` message: `payload`, sealed to the reader and to
@@ -268,6 +415,41 @@ export function messageFrom({ entry, payload, personOf, me }) {
     // Which envelope carried it, so the interface can say what it protects
     // (docs/MESSAGING.md §14): 'sealed' has no forward secrecy, 'ratchet' has.
     kind: ratchet ? 'ratchet' : 'sealed',
+  };
+}
+
+/**
+ * The message a group frame turns into, or null if its claims don't hold up.
+ *
+ * The same rule as everywhere else decides it: `from` must be the person whose
+ * log the frame sits in. That is what makes sender keys safe to share (§4.5) —
+ * a member holding another member's chain key can encrypt under it, but the
+ * frame would still sit in its own log, where `from` names the forger. The
+ * caller has already checked that the chain which opened it belongs to this
+ * log, which is the other half of the same check.
+ *
+ * `e`, `n` and `clk` come from the chain and the payload rather than from the
+ * envelope: where the frame sits in the group's causal order (§6.3).
+ */
+export function groupMessageFrom({ entry, payload, personOf, me, e, n, clk = {} }) {
+  const from = personOf(entry.msg.author);
+  if (payload.from !== from) return null;
+  return {
+    id: entry.id,
+    author: entry.msg.author,
+    group: payload.g,
+    partner: from,
+    outgoing: from === me,
+    // Two claims, the smaller winning, as for a 1:1 frame: a group sorts by
+    // the earliest claim there is (§6.3).
+    ts: Math.min(payload.ts, entry.msg.ts),
+    receivedAt: entry.receivedAt ?? entry.msg.ts,
+    text: payload.text ?? null,
+    images: payload.images ?? [],
+    kind: 'ratchet',
+    e,
+    n,
+    clk,
   };
 }
 

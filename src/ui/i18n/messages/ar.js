@@ -614,4 +614,11 @@ export const messages = {
   'errors.chat.tooLong': 'هذه الرسالة أطول من أن تُشفَّر دفعة واحدة. أرسل نصًّا أقل، أو صورًا أقل.',
   'errors.chat.empty': 'لا شيء لإرساله.',
   'errors.chat.badAttachment': 'لم يمكن تخزين أحد المرفقات.',
+  'errors.chat.groupName': 'المجموعة تحتاج اسمًا، بطول {max} حرفًا على الأكثر.',
+  'errors.chat.groupEmpty': 'المجموعة تحتاج شخصًا آخر فيها.',
+  'errors.chat.groupFull': 'هذه المجموعة ممتلئة: عضو آخر لن يتّسع في رسالة واحدة.',
+  'errors.chat.notAdmin': 'لا يستطيع ذلك إلا مشرف في هذه المجموعة.',
+  'errors.chat.notMember': 'هذه ليست مجموعة أنت فيها.',
+  'errors.chat.notInGroup': 'هذا الشخص ليس في هذه المجموعة.',
+  'errors.chat.leaveInstead': 'لإخراج نفسك من مجموعة، اخرج منها.',
 };

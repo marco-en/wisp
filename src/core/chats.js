@@ -42,8 +42,18 @@
 //     held aside with their payload and re-checked as links arrive, rather
 //     than dropped for good.
 //
-// A conversation is keyed by the other person (their root id). Its state is
-// local and published nowhere: whether it was accepted, what has been read.
+// A conversation is keyed by the other person (their root id) — or, in stage
+// C, by a **group id**, which has the same shape because it is a SHA-256 too
+// (groups.js). So one list holds both, one read mark means the same thing in
+// both, and `#accepted` and `#declined` needed no second home: a group
+// invitation from someone you do not follow is a message request like any
+// other (§11). What differs is where a frame's keys come from — a pairwise
+// session for a 1:1, the sender's chain for the epoch in a group (§4.5) — and
+// that a group's messages are ordered by the clocks they carry rather than by
+// time alone (§6.3, causal.js).
+//
+// A conversation's state is local and published nowhere: whether it was
+// accepted, what has been read.
 //
 // Events: 'change' whenever the history, a read mark or a conversation's state
 // changed.
@@ -52,10 +62,15 @@ import { Emitter } from './emitter.js';
 import { linkDevices } from './devices.js';
 import { followsOf } from './views.js';
 import {
+  ChatError,
   MAX_PAYLOAD_BYTES,
   blobsOf,
   framePayloadOf,
+  groupMessageFrom,
+  groupPayloadOf,
+  isControlPayload,
   isFramePayload,
+  isGroupPayload,
   messageFrom,
   openPayload,
   payloadOf,
@@ -63,6 +78,8 @@ import {
   sealPayload,
   unpad,
 } from './chat.js';
+import { clockFor, clockFromWire, clockToWire, groupSummary } from './causal.js';
+import { deviceIndex } from './epochs.js';
 import { fromUtf8 } from './encoding.js';
 import { isAuthorId } from './feed.js';
 
@@ -77,23 +94,15 @@ const MAX_HELD_FRAMES = 64;
 // A burst of incoming messages costs one pass over the logs, not one each.
 const PASS_DELAY_MS = 50;
 
-/**
- * A failure with something to say to the person. Carries a `code` the
- * interface translates (DESIGN.md §10); the English message is the fallback.
- */
-export class ChatError extends Error {
-  constructor(message, code, params = {}) {
-    super(message);
-    this.name = 'ChatError';
-    this.code = code;
-    this.params = params;
-  }
-}
+export { ChatError };
 
 /** Sort time: the sender's claim, never later than when this device saw it (DESIGN.md §4). */
 const timeOf = (message) => Math.min(message.ts, message.receivedAt);
 
 const oldestFirst = (a, b) => timeOf(a) - timeOf(b) || (a.id < b.id ? -1 : 1);
+
+/** Where a conversation sorts in the list: its last message, or when it began. */
+const startOf = (conversation) => (conversation.last ? timeOf(conversation.last) : (conversation.startedAt ?? 0));
 
 /**
  * The X25519 key someone published in their profile, or null. Profiles count
@@ -111,6 +120,7 @@ export class Chats extends Emitter {
   #blobs;
   #identity;
   #sessions;
+  #groups;
   #messages = new Map(); // message id -> record
   #deferred = new Map(); // message id -> { entry, payload }: opened, but its log's person isn't known yet
   #held = new Map(); // message id -> entry: a frame waiting for the keys that would open it
@@ -136,19 +146,27 @@ export class Chats extends Emitter {
    * @param {object}    options.identity
    * @param {Sessions=} options.sessions  stage B's ratchet; without it this is
    *   a release-1 client: sealed boxes only, every frame ignored.
+   * @param {Groups=}   options.groups    stage C's groups; without it a group
+   *   frame is a frame like any other that nothing here can open.
    */
-  constructor({ backend, store, blobs, identity, sessions = null }) {
+  constructor({ backend, store, blobs, identity, sessions = null, groups = null }) {
     super();
     this.#backend = backend;
     this.#store = store;
     this.#blobs = blobs;
     this.#identity = identity;
     this.#sessions = sessions;
+    this.#groups = groups;
   }
 
   /** The ratchet, or null on a client that has none. */
   get sessions() {
     return this.#sessions;
+  }
+
+  /** The group service, or null on a client that has none. */
+  get groups() {
+    return this.#groups;
   }
 
   /** Load what was opened before, open what has arrived since, then follow the store. */
@@ -164,6 +182,9 @@ export class Chats extends Emitter {
     // A handshake that does not continue the old chain is reported, not hidden:
     // it is what a restore or a reinstall looks like from this side (§13).
     this.#sessions?.on('reset', (remote) => this.#noteReset(remote));
+    // A group's membership is part of what the conversation list shows, so a
+    // change to it is a change here.
+    this.#groups?.on('change', () => this.#invalidate());
 
     // Through the queue, not directly: a message can arrive while the first
     // pass runs, and two passes at once would open the same entry twice.
@@ -184,6 +205,25 @@ export class Chats extends Emitter {
     return this.#scanning;
   }
 
+  /**
+   * Resolve when nothing is left to read: every pass scheduled by a message
+   * that has arrived has run, including the ones those passes caused by
+   * publishing something themselves — a group's keys go out during a pass
+   * (groups.js), and that is a message in our own log like any other.
+   *
+   * A pass is scheduled on a timer, so "has this arrived yet" cannot be asked
+   * of the snapshot alone: a store that has just ingested a frame and a store
+   * that will never open it look exactly the same. This is the question
+   * instead, and it is the one a caller that wants to back up or shut down
+   * after a burst of replication also wants to ask.
+   */
+  async idle() {
+    for (let i = 0; i < 100; i++) {
+      await this.#queue;
+      if (!this.#pending) return;
+    }
+  }
+
   // ------------------------------------------------------------ reads
 
   /**
@@ -193,31 +233,23 @@ export class Chats extends Emitter {
    */
   snapshot() {
     if (this.#snapshot) return this.#snapshot;
-    const byPartner = new Map();
+    const byKey = new Map();
     for (const message of this.#messages.values()) {
-      if (!byPartner.has(message.partner)) byPartner.set(message.partner, []);
-      byPartner.get(message.partner).push(message);
+      const key = message.group ?? message.partner;
+      if (!byKey.has(key)) byKey.set(key, []);
+      byKey.get(key).push(message);
     }
+    // A group with nothing said in it yet is still a conversation: it exists
+    // because somebody made it or invited us into it.
+    for (const group of this.#groups?.list() ?? []) if (!byKey.has(group.id)) byKey.set(group.id, []);
+
     const follows = followsOf(this.#store, this.#identity.id);
     const conversations = [];
-    for (const [partner, messages] of byPartner) {
-      messages.sort(oldestFirst);
-      const readAt = this.#read.get(partner) ?? 0;
-      const unread = messages.filter((m) => !m.outgoing && timeOf(m) > readAt).length;
-      conversations.push({
-        partner,
-        messages,
-        last: messages[messages.length - 1],
-        unread,
-        state: this.#stateOf(partner, messages, follows),
-        // What the next message will be written in, and whether any of the
-        // history is in the envelope that has no forward secrecy (§14).
-        encryption: this.#envelopeFor(partner),
-        legacy: messages.some((message) => message.kind !== 'ratchet'),
-        resetAt: this.#resets.get(partner) ?? null,
-      });
+    for (const [key, messages] of byKey) {
+      const group = this.#groups?.get(key) ?? null;
+      conversations.push(group ? this.#groupConversation(group, messages, follows) : this.#directConversation(key, messages, follows));
     }
-    conversations.sort((a, b) => timeOf(b.last) - timeOf(a.last));
+    conversations.sort((a, b) => startOf(b) - startOf(a));
     const open = conversations.filter((c) => c.state === 'open');
     this.#snapshot = Object.freeze({
       scanning: this.#scanning,
@@ -229,25 +261,91 @@ export class Chats extends Emitter {
     return this.#snapshot;
   }
 
-  /** One conversation, or an empty one for a person never written to. */
-  conversation(partner) {
-    return (
-      this.snapshot().conversations.find((c) => c.partner === partner) ?? {
-        partner,
-        messages: [],
-        last: null,
-        unread: 0,
-        state: 'open',
-        encryption: this.#envelopeFor(partner),
-        legacy: false,
-        resetAt: this.#resets.get(partner) ?? null,
-      }
-    );
+  /** A conversation with one person: ordered by time, in one of two envelopes. */
+  #directConversation(partner, messages, follows) {
+    messages.sort(oldestFirst);
+    const readAt = this.#read.get(partner) ?? 0;
+    return {
+      key: partner,
+      partner,
+      group: null,
+      messages,
+      last: messages[messages.length - 1] ?? null,
+      unread: messages.filter((m) => !m.outgoing && timeOf(m) > readAt).length,
+      state: this.#stateOf(partner, messages, follows),
+      // What the next message will be written in, and whether any of the
+      // history is in the envelope that has no forward secrecy (§14).
+      encryption: this.#envelopeFor(partner),
+      legacy: messages.some((message) => message.kind !== 'ratchet'),
+      resetAt: this.#resets.get(partner) ?? null,
+      gaps: 0,
+    };
   }
 
-  /** The people we have a conversation with: the logs to keep asking peers for. */
+  /**
+   * A group conversation (§6.3). Three things come out of the clocks the
+   * frames carry and nothing else: the order they are shown in, how many other
+   * member devices have read each one, and whether a frame some member has
+   * seen has not reached us.
+   */
+  #groupConversation(group, messages, follows) {
+    const { ordered, gaps, acked } = groupSummary(messages);
+    const readAt = this.#read.get(group.id) ?? 0;
+    return {
+      key: group.id,
+      partner: null,
+      group,
+      messages: ordered.map((message) => ({ ...message, delivered: acked.get(message.id) ?? 0 })),
+      last: ordered[ordered.length - 1] ?? null,
+      unread: ordered.filter((m) => !m.outgoing && timeOf(m) > readAt).length,
+      state: this.#groupStateOf(group, follows),
+      // A group is ratcheted or it does not exist: there is no sealed envelope
+      // for a group, and stage A never had one (§21).
+      encryption: 'ratchet',
+      legacy: false,
+      resetAt: null,
+      gaps,
+      startedAt: group.joinedAt,
+    };
+  }
+
+  /** One conversation, or an empty one for a person never written to. */
+  conversation(key) {
+    const held = this.snapshot().conversations.find((c) => c.key === key);
+    if (held) return held;
+    return {
+      key,
+      partner: key,
+      group: null,
+      messages: [],
+      last: null,
+      unread: 0,
+      state: 'open',
+      encryption: this.#envelopeFor(key),
+      legacy: false,
+      resetAt: this.#resets.get(key) ?? null,
+      gaps: 0,
+    };
+  }
+
+  /**
+   * The people whose logs a conversation depends on: the logs to keep asking
+   * peers for. A group's are every member's, because a group frame is a
+   * message in its sender's own log like any other (groups.js).
+   */
   partners() {
-    return new Set(this.snapshot().conversations.filter((c) => c.state !== 'declined').map((c) => c.partner));
+    const people = new Set();
+    for (const conversation of this.snapshot().conversations) {
+      if (conversation.state === 'declined' || !conversation.partner) continue;
+      people.add(conversation.partner);
+    }
+    for (const root of this.#groups?.memberLogs() ?? []) people.add(root);
+    return people;
+  }
+
+  /** Every group this device is in, as the interface sees them. */
+  groupList() {
+    return this.#groups?.list() ?? [];
   }
 
   /**
@@ -273,8 +371,10 @@ export class Chats extends Emitter {
    * bundle from one of their devices, a sealed box the key from their profile.
    * Either is enough, and which one is used is #envelopeFor's answer.
    */
-  canWriteTo(partner) {
-    return this.#envelopeFor(partner) === 'ratchet' || Boolean(encKeyOf(this.#store, partner));
+  canWriteTo(target) {
+    const group = this.#groups?.get(target);
+    if (group) return group.isMember;
+    return this.#envelopeFor(target) === 'ratchet' || Boolean(encKeyOf(this.#store, target));
   }
 
   /** 'ratchet' if the next message to `partner` can be a frame, else 'sealed'. */
@@ -290,6 +390,7 @@ export class Chats extends Emitter {
    * Throws ChatError for anything the person should be told about.
    */
   async send(partner, { text = '', images = [] } = {}) {
+    if (this.#groups?.has(partner)) return this.#sendToGroup(partner, { text, images });
     if (!isAuthorId(partner)) throw new ChatError('not a person', 'chat.badPartner');
     const ratchet = this.#envelopeFor(partner) === 'ratchet';
     const recipientEnc = ratchet ? null : encKeyOf(this.#store, partner);
@@ -335,6 +436,55 @@ export class Chats extends Emitter {
     return entry;
   }
 
+  /**
+   * Seal a message to a group under our sender chain for the current epoch and
+   * append it to our log (§4.5). One key entry, whatever the group's size: the
+   * payload is encrypted once, and every member finds the same entry with the
+   * same tag.
+   */
+  async #sendToGroup(id, { text, images }) {
+    const group = this.#groups.get(id);
+    if (!group.isMember) throw new ChatError('not in this group', 'chat.notMember');
+    const held = [...this.#messages.values()].filter((message) => message.group === id);
+    const clk = clockFor(held, { e: group.epoch });
+    const index = this.#groups.indexOf(id);
+    let payload;
+    try {
+      payload = groupPayloadOf({
+        from: this.#identity.id,
+        g: id,
+        text,
+        images: images.map((image) => image.entry),
+        clk: clockToWire(clk, index),
+      });
+    } catch {
+      throw new ChatError('nothing to send', 'chat.empty');
+    }
+    if (plaintextSize(payload) > MAX_PAYLOAD_BYTES) throw new ChatError('message too long', 'chat.tooLong');
+
+    for (const blob of images.flatMap((image) => image.blobs)) {
+      if (!(await this.#blobs.put(blob.hash, blob.bytes))) throw new ChatError('an attachment did not match its hash', 'chat.badAttachment');
+    }
+    const sealed = await this.#groups.seal(id, plaintextOf(payload));
+    const entry = await this.#store.publish(this.#identity, 'chat', sealed.body);
+    // As for a 1:1 frame, the sender is not among its own recipients, so this
+    // is the only moment its plaintext exists in the clear (§9).
+    const message = groupMessageFrom({
+      entry,
+      payload,
+      personOf: () => this.#identity.id,
+      me: this.#identity.id,
+      e: sealed.e,
+      n: sealed.n,
+      clk,
+    });
+    this.#messages.set(entry.id, message);
+    this.#dirty.add(entry.id);
+    await this.#schedule();
+    this.accept(id);
+    return entry;
+  }
+
   /** Mark everything in a conversation as read. */
   markRead(partner) {
     const { messages } = this.conversation(partner);
@@ -370,13 +520,17 @@ export class Chats extends Emitter {
    * forget (DESIGN.md §11) — but they are not opened again here, because the
    * scan has passed them.
    */
-  async forget(partner) {
-    const ids = [...this.#messages.values()].filter((m) => m.partner === partner).map((m) => m.id);
-    if (!ids.length) return;
-    for (const id of ids) this.#messages.delete(id);
-    this.#read.delete(partner);
-    this.#resets.delete(partner);
-    await this.#backend.deleteChatMessages(ids);
+  async forget(key) {
+    // A group is left before it is forgotten, so the other members re-key
+    // without us rather than going on writing to somebody who is gone (§6.2).
+    if (this.#groups?.has(key)) await this.#groups.forget(key);
+    const ids = [...this.#messages.values()].filter((m) => (m.group ?? m.partner) === key).map((m) => m.id);
+    this.#read.delete(key);
+    this.#resets.delete(key);
+    if (ids.length) {
+      for (const id of ids) this.#messages.delete(id);
+      await this.#backend.deleteChatMessages(ids);
+    }
     await this.#saveState();
     this.#invalidate();
   }
@@ -395,6 +549,9 @@ export class Chats extends Emitter {
   exportHistory() {
     return {
       messages: [...this.#messages.values()],
+      // Membership, never a chain: a restored device is sent the current
+      // epoch's keys again, exactly as a restored 1:1 session re-handshakes.
+      groups: this.#groups?.exportGroups() ?? [],
       state: {
         read: Object.fromEntries(this.#read),
         resets: Object.fromEntries(this.#resets),
@@ -427,6 +584,7 @@ export class Chats extends Emitter {
       added.push(record);
     }
     if (added.length) await this.#backend.putChatMessages(added);
+    if (this.#groups) await this.#groups.importGroups(history?.groups);
     const state = history?.state ?? {};
     for (const [partner, at] of Object.entries(state.read ?? {})) {
       if (isAuthorId(partner)) this.#read.set(partner, Math.max(this.#read.get(partner) ?? 0, Number(at) || 0));
@@ -453,6 +611,20 @@ export class Chats extends Emitter {
     if (this.#accepted.has(partner) || follows.has(partner)) return 'open';
     // A conversation we started is one we accepted, whatever the lists say.
     return messages.some((m) => m.outgoing) ? 'open' : 'request';
+  }
+
+  /**
+   * Whether a group is a conversation or a request. Being added to a group is
+   * the one way a stranger can put something in front of you without writing
+   * to you, so it goes through the same gate as a first message (§11): a group
+   * we made, or one we were invited to by someone we follow, is open; anything
+   * else waits. Declining one is local and silent, as everywhere else.
+   */
+  #groupStateOf(group, follows) {
+    if (this.#declined.has(group.id)) return 'declined';
+    if (this.#accepted.has(group.id)) return 'open';
+    if (!group.invitedBy) return 'open'; // we created it
+    return follows.has(group.invitedBy) ? 'open' : 'request';
   }
 
   /**
@@ -513,7 +685,17 @@ export class Chats extends Emitter {
     // A device link may have arrived since: re-check what was held aside. The
     // payload is already open, so this costs nothing but the check.
     for (const [id, held] of this.#deferred) {
-      const message = messageFrom({ entry: held.entry, payload: held.payload, personOf, me: this.#identity.id });
+      const message = held.group
+        ? groupMessageFrom({
+            entry: held.entry,
+            payload: held.payload,
+            personOf,
+            me: this.#identity.id,
+            e: held.group.e,
+            n: held.group.n,
+            clk: clockFromWire(held.payload.clk, this.#groups.indexAt(held.group.g, held.group.e)),
+          })
+        : messageFrom({ entry: held.entry, payload: held.payload, personOf, me: this.#identity.id });
       if (!message) continue;
       this.#deferred.delete(id);
       this.#messages.set(id, message);
@@ -521,6 +703,15 @@ export class Chats extends Emitter {
       changed = true;
     }
     if (changed) await this.#persist();
+
+    // A group where the clocks name frames we do not hold (§6.3) may be one
+    // whose keys never reached us: a member distributes its chain once per
+    // epoch and cannot tell that the frame carrying it was never opened. So
+    // this is where we ask, and the group service asks each member only once
+    // per epoch — nothing else in the system repairs that.
+    for (const row of this.snapshot().conversations) {
+      if (row.group && row.gaps > 0) await this.#groups.catchUp(row.group.id);
+    }
   }
 
   /** True if this entry changed anything. */
@@ -553,6 +744,20 @@ export class Chats extends Emitter {
     const author = entry.msg.author;
     if (author === this.#identity.author) return false;
     const person = personOf(author);
+
+    // A group frame first: it is tried only against the sender chains of the
+    // device that wrote this log, which is both the cheapest thing to do and
+    // the check that makes sender keys safe to share (groups.js).
+    if (this.#groups) {
+      let read = null;
+      try {
+        read = await this.#groups.openFrame(entry, { author, person });
+      } catch (err) {
+        console.warn('opening a group frame failed', err);
+      }
+      if (read?.status === 'opened') return this.#takeGroupFrame(entry, read, personOf);
+    }
+
     let result;
     try {
       result = await this.#sessions.openFrame(entry, { author, person });
@@ -570,6 +775,23 @@ export class Chats extends Emitter {
     } catch {
       return false; // it opened and holds something that is not a payload
     }
+    // A control frame is not something a person wrote: it carries an epoch and
+    // a sender chain key, or asks for one (§4.5). It goes to the group service
+    // and leaves no message behind.
+    if (isControlPayload(payload)) {
+      try {
+        const kept = Boolean(await this.#groups?.onControl(payload, { author, person }));
+        // A sender chain for an epoch arrived, which is exactly the news a
+        // group frame that would not open was waiting for: a chain asked for
+        // and answered (groups.js `catchUp`) is no use unless the frames it
+        // opens are tried again (see #holdFrame).
+        if (kept) this.#keyNews = true;
+        return kept;
+      } catch (err) {
+        console.warn('a group control frame failed', err);
+        return false;
+      }
+    }
     if (!isFramePayload(payload)) return false;
     const message = messageFrom({ entry, payload, personOf, me: this.#identity.id });
     if (message) {
@@ -581,6 +803,34 @@ export class Chats extends Emitter {
     // The message key is spent — single use is the point — so what is held
     // aside is the payload, as for a sealed message.
     if (this.#deferred.size < MAX_DEFERRED) this.#deferred.set(entry.id, { entry, payload });
+    return false;
+  }
+
+  /**
+   * A frame that opened on a sender chain: a group message. The chain says
+   * which group, which epoch and which number, and the payload has to agree
+   * about the group — a member could otherwise label a frame for one group
+   * with the id of another it is in.
+   */
+  #takeGroupFrame(entry, read, personOf) {
+    let payload;
+    try {
+      payload = JSON.parse(fromUtf8(unpad(read.plaintext)));
+    } catch {
+      return false;
+    }
+    if (!isGroupPayload(payload) || payload.g !== read.g) return false;
+    const clk = clockFromWire(payload.clk, this.#groups.indexAt(read.g, read.e));
+    const message = groupMessageFrom({ entry, payload, personOf, me: this.#identity.id, e: read.e, n: read.n, clk });
+    if (message) {
+      this.#messages.set(entry.id, message);
+      this.#dirty.add(entry.id);
+      return true;
+    }
+    // It opened, but `from` is not the person this log is known to belong to.
+    // As for a 1:1 frame, the message key is spent, so what is held aside is
+    // the payload (see #tryFrame).
+    if (this.#deferred.size < MAX_DEFERRED) this.#deferred.set(entry.id, { entry, payload, group: read });
     return false;
   }
 
@@ -653,7 +903,18 @@ function isChatRecord(record) {
     Number.isSafeInteger(record.receivedAt) &&
     (record.text === null || typeof record.text === 'string') &&
     Array.isArray(record.images) &&
-    (record.kind === 'sealed' || record.kind === 'ratchet')
+    (record.kind === 'sealed' || record.kind === 'ratchet') &&
+    // A group message carries where it sat in the group's causal order (§6.3).
+    // A 1:1 message carries none of it, and must not pretend to.
+    (record.group === undefined
+      ? true
+      : isAuthorId(record.group) &&
+        Number.isInteger(record.e) &&
+        record.e >= 1 &&
+        Number.isInteger(record.n) &&
+        record.n >= 0 &&
+        record.clk !== null &&
+        typeof record.clk === 'object')
   );
 }
 

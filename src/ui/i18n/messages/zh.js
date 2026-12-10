@@ -482,4 +482,11 @@ export const messages = {
   'errors.chat.tooLong': '这条消息太长，无法一次加密。请减少文字或图片。',
   'errors.chat.empty': '没有要发送的内容。',
   'errors.chat.badAttachment': '有一个附件无法保存。',
+  'errors.chat.groupName': '群组需要一个名称，最多 {max} 个字符。',
+  'errors.chat.groupEmpty': '群组里还需要别人。',
+  'errors.chat.groupFull': '这个群组已满：再加一位成员就放不进一条消息了。',
+  'errors.chat.notAdmin': '只有这个群组的管理员才能这样做。',
+  'errors.chat.notMember': '你不在这个群组里。',
+  'errors.chat.notInGroup': '这个人不在这个群组里。',
+  'errors.chat.leaveInstead': '要把自己移出群组，请退出该群组。',
 };

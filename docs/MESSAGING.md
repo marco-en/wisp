@@ -1,6 +1,31 @@
 # Wisp — Messaging: DMs and group chat
 
-Status: **stage A built · stage B built** · stage C proposed · 2026-12-10
+Status: **stage A built · stage B built · stage C: group chat built, strands proposed** ·
+2026-12-10
+
+Stage C is **half built, and the half matters**: group chat works, and chat has not moved
+off the public log. A group is sender keys per epoch — an epoch is a membership generation
+in [src/core/epochs.js](../src/core/epochs.js), each member device holds one sender chain
+distributed once per epoch over the pairwise sessions of stage B, and a frame is encrypted
+once under a message key from the sender's own chain, so a group of sixty costs what a 1:1
+costs. [src/core/groups.js](../src/core/groups.js) is the service over both (membership,
+distribution, reading), [src/core/causal.js](../src/core/causal.js) turns the clock every
+frame carries into order, delivery and gaps, and [src/core/chats.js](../src/core/chats.js)
+shows groups and people in one conversation list. Two stores at schema v6, `chats` and
+`groupChains`, and no change to the envelope or the backup format: a group header is
+shorter than a 1:1's and fits the range release 1 has validated since it shipped, so a
+release-1 client replicates group frames exactly as it replicates everything else it
+cannot read. Tests: `test/stage-c.test.js`, and a browser test taking a group through a
+real IndexedDB and back.
+
+What is **not** built is the other half of §2's stage C row: **strands** (§3.2) and
+**conversation rooms** (§7), which is what would take chat off the public log. So a group
+frame is still a `chat` message in its sender's own log, replicated to everyone who
+replicates that log, and §15's third column and §20's "only members carry a frame" are not
+yet true. The envelope does not care which log a frame sits in (§3.3), which is why these
+could be separated; §20 lists what that costs in the meantime. No interface is built for
+groups either: `Groups` and the group half of `Chats` are there, with the errors in all
+seven catalogues, and nothing in `src/ui` calls them yet.
 
 Stage B release 2 (§18) is the ratchet itself, and it is what a private message now goes
 through: every device publishes a `prekeys` bundle in its own log, a session is established
@@ -89,7 +114,7 @@ respects the two-release rule for new types (§4, and §18 here).
 |-------|--------------|----------|-----------------|
 | **A — DMs that work** *(built)* | 1:1 conversations, message requests, attachments, history | the `dm` sealed box **already accepted by every shipped client** | none |
 | **B — the ratchet** *(built)* | device prekeys, X3DH, Double Ratchet, header encryption, lookup tags | new `prekeys` and `chat` types | yes, plus post-compromise security |
-| **C — groups and strands** | group chat, epochs, sender chains, causal order; chat moves off the public log | `chat` in per-conversation logs | as B |
+| **C — groups and strands** *(groups built; strands proposed)* | group chat, epochs, sender chains, causal order; chat moves off the public log | `chat` in per-conversation logs | as B |
 
 Stage A is worth shipping *because* the type is already validated everywhere: it needs no
 two-release wait and no protocol version bump, so DMs can exist while B is built. It must
@@ -345,6 +370,47 @@ Key distribution for a new epoch is itself a `chat` frame with a `keys` payload,
 by the pairwise sessions. A member who misses it asks for it: an `epoch` request names the
 epoch number, and any member answers.
 
+*As built in stage C* ([epochs.js](../src/core/epochs.js) for the state,
+[groups.js](../src/core/groups.js) for everything that happens to it,
+[ratchet.js](../src/core/ratchet.js) for the chains), *with four differences worth
+naming:*
+
+- *An epoch is `{ n, name, members: [{ root, devices: [device] }], admins, at }`: a device
+  is **its log id alone**, not `{ device, ik }`. The whole epoch has to fit in one frame's
+  payload, and a messaging key per device is a third of that budget for nothing — the key
+  is in that device's own `prekeys` message, which is where addressing reads it from
+  anyway, and reading it there means a rotated key is always the current one. What the
+  epoch needs devices for is the **order** that gives each one its clock index (§6.3), and
+  an id is enough. The epoch also carries the group's `name`, because a rename is a
+  membership-neutral change that still has to reach everyone, and an epoch is the only
+  thing that does.*
+- ***Every member distributes its own chain for an epoch it adopts, once*** *— not just the
+  proposer. So a membership change is one frame from whoever proposed it and one from each
+  member that adopts it, and nobody coordinates. And the frame, not §17's count, is what
+  binds: `#checkFits` refuses a change whose epoch would not fit one payload, with
+  `chat.groupFull`. **§17's two caps cannot both be reached at once.** 64 members on one
+  device each is 7604 bytes of the 8984 available; the same 64 on two devices each — the
+  128 devices §17 also allows — is 10548, and is refused. 128 devices spread over four
+  members fits. So the limit people will actually meet is a members × devices one, and the
+  code says where it is rather than letting the epoch quietly fail to arrive.*
+- *An `epoch` request is answered **only by the chain's owner**, where §4.5 said any member
+  may answer. Forwarding another member's chain would mean handing over the position
+  **we** have reached in it, which is neither what the asker needs nor ours to give.
+  `catchUp` asks each member at most once per epoch, and only for a chain we hold none of
+  — the case it exists for is a member whose prekey bundle had not reached the sender when
+  the keys went out, which nothing else in the system repairs.*
+- *A roll on **age or volume** is in `epochDue` and fires from `seal`: 7 days, or 2000
+  frames counted on **this device's own chain** rather than the group's, which can only
+  undercount, so a group errs towards re-keying late. Any member may roll — two members
+  rolling at once propose the same membership under the same number, which
+  `sameMembership` recognises, so neither has to win.*
+
+*Chains for one epoch past the current one are kept (`KEPT_EPOCHS`), so a frame written
+just before a change still opens; anything older is dropped, which is what makes a rolled
+epoch mean something. Skipped keys are capped per chain by §17 and again across the group
+(`GROUP_SKIPPED_TOTAL`, 4000), because a group holds a chain per member device and a
+hundred chains at the per-chain cap is more than a browser profile should be asked for.*
+
 ## 5. The envelope
 
 One new message type for stages B and C, deliberately shaped like the existing sealed box
@@ -418,6 +484,22 @@ The payload is JSON — `{ v, from, to, ts, text?, images? }`, the stage A field
 built: a `chat` frame is as long as its content, exactly as a stage A `dm` is, and §20
 keeps it as a limit.
 
+*As built in stage C, a group frame is the **same envelope and a shorter header**: `g` (32)
+‖ `pn` (u24) ‖ `n` (u24) — 38 bytes, 54 sealed, **72 base64url characters**, the low end of
+the range release 1 has validated all along. There is no `dh` and no `e`, because a sender
+chain takes no DH step: there is no new key for a root chain to come from, so the chain's
+header key is derived once from the chain key it starts with and is fixed for its life.
+`k` holds one entry whatever the group's size, and `w` wrapping a content key — the layer
+§5 called "one more than strictly needed" for a 1:1 — is what makes that possible. The
+additional data is `g ‖ u32(epoch) ‖ root ‖ device`, 100 bytes, which binds a frame to its
+group, its epoch **and its sender**: a member holding every chain key in the group still
+cannot pass a frame off as another member's, and a frame relabelled into another group it
+is in opens for nobody. The group payload is `{ v: 3, from, g, ts, clk?, text?, images? }`,
+and a control frame is `{ v: 3, from, g, ts, kind, epoch | e, ck? }` with `kind` one of
+`keys` or `epoch`. §5's other `kind` values — `receipt`, `typing`, `remove`, `add`, `leave`
+— are not built: membership travels as a whole epoch rather than as a change, since there
+is no server to replay a change log against, and receipts stay off (§6.3).*
+
 ## 6. Conversations
 
 ### 6.1 One to one
@@ -465,6 +547,41 @@ one id with itself, and work without a special case.
   epoch distribution (one key entry per device, in 16 KB frames), from the vector clock,
   and from a room where everyone tries to connect to everyone.
 
+*As built in stage C, the id, the membership rules, the concurrent-change rule, the
+unreadable history and the size caps are as above. The rest reads differently:*
+
+- *Every member checks every change for itself, against the epoch it already holds
+  (`authorize`): any member may add, only an admin may remove, admins may promote, anyone
+  may leave, **nobody may demote**. There is no demote in §6.2, and allowing one by
+  omission would let a member quietly strip a group of its admins — so an epoch that takes
+  admin from someone without removing them is refused whoever proposed it. A group whose
+  last admin leaves gets one (the lowest remaining member id), so it can never become a
+  group nobody can remove anybody from.*
+- ***The merge has two conditions §6.2 did not state***, *and both are load-bearing. We
+  merge only when we hold the base both proposals came from: merging without it keeps just
+  what the two agree on, and to a member who joined at one of those very epochs an add it
+  has not heard of is indistinguishable from a removal, so it would merge itself or
+  whoever was just added straight back out. And the incoming proposal must be one its
+  sender was allowed to make **against that base** — otherwise a member who may not remove
+  anyone could still have their removals merged in by everybody else, which would make the
+  merge a way around `authorize` rather than a way of settling two legitimate changes.
+  When either fails, nothing is adopted: we keep what we hold, and the merge the
+  authorized members converge on reaches us as an ordinary newer epoch.*
+- *A member who derives a merge that leaves **them** out leaves the group, rather than
+  staying in a group its own epoch excludes.*
+- ***Invites are the epoch itself***, *and there are no out-of-band invite codes. The
+  `keys` frame carries the group id, the whole epoch and the sender's chain for it, over
+  the pairwise session, which is exactly what a member needs and nothing more. Being added
+  to a group is also the one way a stranger can put something in front of you without
+  writing to you, so it goes through §11's gate: a group you made, or one you were invited
+  to by someone you follow, is open; anything else waits as a request.*
+- ***A removed member is told.*** *§6.2 said new chains go to everyone but them, which is
+  true, but the epoch goes to them as well — with no chain key in it. A removal is not a
+  secret from the person removed, and a member never told would go on being offered a group
+  whose next frame they cannot read. Only the proposer sends it. They lose the next epoch's
+  keys and keep everything they already had, as §6.2 and §20 say; what they do not lose is
+  rendezvous, because conversation rooms are not built.*
+
 ### 6.3 Order and delivery
 
 No server, so no total order. Each frame carries `clk`: a vector clock over the
@@ -481,6 +598,28 @@ near 400 bytes instead of 6 KB.
 - **Gaps are visible.** A clock referring to a frame we do not hold says, exactly, that
   something is missing — so the interface can say "an earlier message hasn't arrived"
   instead of silently showing a conversation with holes.
+
+*As built in stage C* ([causal.js](../src/core/causal.js)), *all three come out of `clk`
+and nothing else — no frame is ever written to say a message was delivered. Two
+corrections to the plan:*
+
+- *A clock counts the sender's **chain number within an epoch**, not a log `seq`. A log
+  holds posts and bundles too, so a gap in `seq` would be indistinguishable from an
+  ordinary message, where a gap in a sender chain is exactly a frame that has not arrived.
+  An entry is about the epoch of the frame that carried it; a clock from an epoch we do
+  not hold has no index to read, and is dropped rather than guessed at.*
+- *It travels as indices and is **stored keyed by device**, because the indices mean
+  something only in the epoch that numbered them, and a stored message outlives its epoch.
+  A device the epoch does not list — one linked since it was agreed — has no index and is
+  left out of the wire form.*
+
+*Order is causal depth (one more than the deepest frame a clock acknowledges), ties broken
+by `min(ts, receivedAt)` then id, with a cycle guard: a clock is a claim, and a claim can
+describe a cycle, which must not be able to hang a conversation. Delivery is a count — how
+many other member devices have acknowledged a frame — which is what a group needs where a
+1:1 needs a tick. **Read receipts are not built**: §5's `receipt` kind does not exist, and
+with delivery falling out of the clocks there is nothing left for it to add but the one
+thing §6.3 wanted off by default.*
 
 ## 7. Discovery and transport
 
@@ -560,10 +699,20 @@ declined conversations, and from release 2 the session resets of §13); `strands
 B release 1, at schema v4, empty until stage C writes it; and `chatSessions` in release 2,
 at schema v5, holding exactly what the table says — ratchet state, skipped keys and, in
 memory only, the precomputed tag window, since recomputing 256 HMACs on open is cheaper
-than storing them. A `chats` store is not built: a 1:1's membership is the pair of root
-ids, and its settings live in `chatState`; it is groups that will need a store of their
-own. Writes to `chatSessions` use `durability: 'strict'`, because a session that the
-browser forgot after sending is a session whose chain the peer has moved past.*
+than storing them. Writes to `chatSessions` use `durability: 'strict'`, because a session
+that the browser forgot after sending is a session whose chain the peer has moved past.*
+
+*And in stage C the fourth, as **two** stores at schema v6 rather than one: `chats`, one
+record per group — its id, creator, current epoch, the epoch that one replaced, who
+proposed it, who invited us, whether a merge produced it and whether we have left — and
+`groupChains`, one record per sender chain, keyed `group/epoch/device`. They are separate
+because they have opposite lifetimes and opposite rules: a group record belongs in a
+backup and a chain must never be in one (below), and a chain is written on every frame
+read where a group record changes only when the membership does. Both use strict
+durability, for the reason `chatSessions` does. What the table calls "my strand keys" is
+not there, because strands are not built; retention settings are not there either,
+because retention is not built for a 1:1 yet. A 1:1 still has no record of its own: its
+membership is the pair of root ids and its settings live in `chatState`.*
 
 Four new IndexedDB stores (schema v3, §9):
 
@@ -609,6 +758,14 @@ truthful-looking signals false — "this backup is out of date" and "restoring w
 N messages of yours" both counted it — so both now count **authored** messages, the ones a
 person wrote, and `isAutomatic` in [devices.js](../src/core/devices.js) says which types
 do not count.
+
+*Stage C needed **no backup format change**: groups ride inside the v2 manifest's existing
+`chats` section, which a reader only requires to hold an array of messages, so a v2 file
+written before groups existed still restores and one written after it opens on a build
+without them. A restore brings back a group's membership and its history and **no chain**,
+exactly as it brings back a 1:1's history and no session: a restored device is sent the
+current epoch's keys again by every member that still holds them, which is the same
+re-handshake §9 already describes, and `groupChains` is empty until they arrive.*
 
 ## 10. Deletion, and messages that really disappear
 
@@ -795,6 +952,16 @@ device gives up the history it still has and nothing before a spent key or after
 round trip, and an archive of replicated ciphertext opens for nobody, ever. The "minus size"
 in row two does not hold, because padding is not built (§20).
 
+*The third column does **not** hold as built, and will not until strands do: a group frame
+is a `chat` message in the sender's own public log, so the table's stage B column is the
+true one for groups too. A peer replicating a member learns that they sent *n* private
+frames, when and how big, whether those frames were to one person or to a group of twelve;
+a tracker learns the author rooms their IP joins. What a group adds beyond a 1:1 is that
+**co-membership stays hidden from everyone outside it**: the epoch is in the encrypted
+state, a frame names no group, and the single key entry looks like any other — so a
+replicating stranger cannot tell a group frame from a 1:1 frame, let alone who else is in
+it.*
+
 ## 16. Threat model additions
 
 Rows for §11:
@@ -836,6 +1003,16 @@ Rows for §11:
 skipped cap and expiry, the prekey rotation and the text limit are all as above. A prekey's
 `exp` is two rotation periods, sixty days, and three are kept (§4.2). The padding buckets
 are not built (§20); the group, epoch and room parameters are stage C.
+
+*As built in stage C*: the member and device caps and the epoch roll are as above, with
+two notes. The caps are both checked, but **they cannot both be reached**: the limit that
+binds is one frame holding the whole epoch, so 64 members × 2 devices is refused with
+`chat.groupFull` where 64 × 1 and 4 × 32 fit (§4.5 has the byte counts). And the 2000
+frames are counted on the rolling device's own chain, not the group's. The **conversation
+room** row is not built, because rooms are not; the invite code is not built either,
+because an invitation is the epoch itself (§6.2). One parameter is new: **4000 skipped keys
+across a group**, above §17's 2000 per chain, since a group holds one chain per member
+device.
 
 ## 18. Rollout
 
@@ -900,6 +1077,20 @@ So, in order:
   version 2 carrying conversations and their attachments (§9).*
 - *The interface: the three notices of §14, the session reset of §13, `chat.noDevice`
   beside the existing refusals, and the seven catalogues saying all of it.*
+
+*As built, stage C's groups needed **no release of their own**, which is the part worth
+recording. §18's two-release rule is about new message **types**, and groups introduce
+none: a group frame is a `chat` body with one key entry, a 72-character header and a
+payload that only a member can read. 72 is inside the 72–115 range `isChatBody` has
+validated since release 1, so every shipped client stores and replicates a group frame
+already, and a client without `Groups` treats one exactly as it treats a 1:1 frame it
+cannot open — it tries its own sessions, finds nothing, and moves on. The service is an
+injected dependency for the same reason the ratchet is: `Chats` takes a `groups` or takes
+nothing, and `Chats` without one is a client that has 1:1 conversations and no groups. The
+schema upgrade to v6 is one-way as every other has been, and the backup format did not
+move at all (§9). Strands, when they come, are the opposite case: they are what release 1
+cleared the ground for, and the `chave`/`cwant`/`cmsgs` frames and the `strands` store
+have been sitting unused since.*
 
 Which envelope a message goes in is decided per conversation, per message, by whether the
 other person's devices have published a usable bundle: `chat` when they have, `dm` when
@@ -979,7 +1170,27 @@ For stages B and C:
   removed member unable to read the next epoch and the room hash changed; two concurrent
   membership changes merging by the §6.2 rule; a sender key held by one member failing to
   forge another's frame; causal order stable under arrival order; a clock naming a frame we
-  lack reported as a gap.
+  lack reported as a gap. *Built in `test/stage-c.test.js`, all but the room hash, which
+  needs rooms. The epoch tests are pure: canonical state two members derive byte-identical,
+  an epoch refused for every way it could be malformed, each authorization rule by name,
+  the merge rule both ways round and with no base, a group whose last admin leaves getting
+  one, and the frame-size limit that §17's two caps cannot both fit inside. Then the
+  clocks: indices out and devices back, order beating a lower timestamp,
+  delivery counted from the clocks alone, a gap counted exactly, a cycle ordered anyway.
+  Then the group itself: created, distributed and three people talking, with the frame
+  holding one key entry, a 72-character header, no group id and no plaintext anywhere in
+  it; the conversation list holding groups and people together with unread counts of their
+  own; a group with nothing said in it; a member added later reading what follows and
+  nothing before; a removed member locked out of the next epoch and the group gone from
+  their list; a non-admin refused; leaving; two concurrent changes merging into one group
+  and not two; a rename; an epoch rolling itself once it is a week old; a member whose
+  keys never arrived asking for them once and the frame opening after all. And what must
+  not happen: a stranger replicating every frame, reading none, joining nothing and
+  deriving nothing in `views`; a member sealing a frame that claims to be from another
+  member and it being thrown away; a frame labelled with another group's id refused by both
+  groups; a frame unreadable a second time, by this device or by a restart. Plus
+  multi-device, a restart bringing chains back out of storage, a backup carrying membership
+  and history and no chain, and every refusal by code.*
 - `strands`: a strand validated like a log and absent from `store.authors()`, from
   `clock()`, and from every name, count and feed `views` derives; a strand without a valid
   proof refused; strand ids never appearing in a global `hello`.
@@ -1002,7 +1213,11 @@ For stages B and C:
   `test/browser/core.js` adds the one property only a real browser can show — a ratcheted
   conversation surviving both browsers closing: the sessions come back out of IndexedDB,
   the history is still there, and the next message continues the chain rather than starting
-  a new one.*
+  a new one.* *Stage C adds the group half of that browser test — an epoch and a sender
+  chain through `structuredClone` and back, the history with them, the chain carrying on
+  rather than starting again, and a rename still rolling the epoch after both browsers
+  reopened. The three-browser group scenario of this bullet is not built, because it is an
+  end-to-end test of an interface that does not exist yet.*
 
 ## 20. Known limits
 
@@ -1045,6 +1260,34 @@ For stages B and C:
   is not built, so the new device reads what the logs still hold and nothing that was
   ratcheted before it existed.*
 
+*Stage C's groups add five:*
+
+- ***A group is still on the public log**, because strands are not built. Every limit above
+  about volume metadata applies to groups too, and "stage C trades relays for privacy" is
+  not yet a trade anyone has made: a group frame gets the public log's free
+  store-and-forward, and pays its price (§15).*
+- ***No conversation rooms**, so a removed member loses keys and not rendezvous, and a
+  group's frames are found through its members' author rooms like anything else in their
+  logs. The §17 row for the room is unbuilt with it.*
+- ***A chain distributed once can be missed, and only the asker can repair it.** A member
+  whose prekey bundle had not reached a sender when that sender's keys went out holds no
+  chain of theirs, and the sender has no way to learn it: distribution is once per epoch
+  and a frame that never opened is indistinguishable from one never sent. The repair is
+  `catchUp`, which asks once per member per epoch when the clocks show a gap — so it needs
+  a gap to be visible, which needs some frame it **can** read to acknowledge one it cannot.
+  Until then those frames are held in memory, with the same window as release 2's held
+  frames, and a reload inside it gives up on them.*
+- ***One of two renames at once is simply lost.** A rename rolls the epoch, so two renames
+  at one number are a concurrent change like any other, and the merge settles it by taking
+  whichever of the two names sorts first — a tie-break, so that both sides pick the same,
+  and not a decision about which rename was meant. The group record says a merge produced
+  the epoch, but not which part of it was merged, so the interface can say the membership
+  was settled by rule and cannot say the name was.*
+- ***An epoch that rolls on volume counts one device's frames.** `epochDue` sees this
+  device's own chain, so a group of twelve people writing 200 frames each rolls when one of
+  them has written 2000, not when the group has. It is an undercount in the safe direction
+  for key material and the unsafe one for §17's promise.*
+
 ## 21. Open decisions
 
 - **§3's fork, taken early or late.** The recommendation is public log for stage A,
@@ -1057,7 +1300,12 @@ For stages B and C:
   — nothing yet stops a peer being asked to store blobs it will never read, beyond the
   100 MB cache of §9, which evicts them like any other.*
 - **Who may add to a group** (§6.2 here): any member, as proposed, or admins only. The
-  first spreads a group fast and makes one careless member enough to leak it.
+  first spreads a group fast and makes one careless member enough to leak it. *Built as
+  proposed — any member may add — and building it did not settle it. What building showed
+  is that the choice is cheap to change: it is one line of `authorize`, every member checks
+  it for itself against the epoch it holds, and a client that decided differently would
+  simply refuse epochs its neighbours adopt, which is a worse failure than either rule. So
+  it has to be decided once, for everyone, before groups ship.*
 - ~~**Private follows** (§6, "not built yet") are a *prerequisite* for stage A.~~ *Built
   as `Rooms#converse`, for conversations only: the other person's logs are wanted from
   every peer and their room is never joined. The general "private follow" setting of §6

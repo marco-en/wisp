@@ -14,6 +14,7 @@ import { Store } from './core/store.js';
 import { BlobStore } from './core/blobs.js';
 import { Chats } from './core/chats.js';
 import { Sessions } from './core/sessions.js';
+import { Groups } from './core/groups.js';
 import { SeedStore } from './core/seed.js';
 import { createBackupService } from './core/backup.js';
 import { Swarm } from './net/swarm.js';
@@ -85,7 +86,7 @@ function isMetered() {
 }
 
 /**
- * @returns {Promise<{ store, blobs, seeds, chats, sessions, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
+ * @returns {Promise<{ store, blobs, seeds, chats, sessions, groups, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName }>}
  */
 export async function bootstrap(params = new URLSearchParams(location.search)) {
   const profileName = params.get('profile') ?? 'default';
@@ -124,6 +125,10 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // every session it holds. Opened before the backup service, which carries
   // conversation history now that a message key is spent on first use (§9).
   const sessions = await new Sessions({ backend, store, identity }).open();
+  // Stage C (docs/MESSAGING.md §4.5): group membership and the sender chains
+  // of every epoch. Opened after the sessions, because an epoch's keys travel
+  // over them and a group without them is a group nothing can be said in.
+  const groups = await new Groups({ backend, store, identity, sessions }).open();
   const backups = await createBackupService({ backend, store, blobs, identity });
   const fixedTrackers = trackersFrom(params.get('trackers'));
   const trackerBook = fixedTrackers ? null : await new TrackerBook({ backend }).load();
@@ -152,7 +157,7 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // Conversations (docs/MESSAGING.md): opening the DMs already here, then
   // following the store. The people we talk to are asked for from every peer
   // but get no room of their own, so the trackers learn nothing from it.
-  const chats = await new Chats({ backend, store, blobs, identity, sessions }).open();
+  const chats = await new Chats({ backend, store, blobs, identity, sessions, groups }).open();
   backups.setChats(chats); // a backup carries conversations from stage B on (§9)
   media.addSource((hash) => chats.blobRef(hash));
   const followConversations = () => rooms.converse(chats.partners());
@@ -173,5 +178,5 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
   // A page restored from the back/forward cache has nothing running: start over.
   window.addEventListener('pageshow', (event) => event.persisted && location.reload());
 
-  return { store, blobs, seeds, chats, sessions, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
+  return { store, blobs, seeds, chats, sessions, groups, swarm, network, rooms, media, backups, devices, identity, settings, saveSettings, profileName };
 }

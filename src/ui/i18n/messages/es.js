@@ -521,4 +521,11 @@ export const messages = {
   'errors.chat.tooLong': 'Este mensaje es demasiado largo para cifrarlo de una pieza. Envía menos texto, o menos imágenes.',
   'errors.chat.empty': 'No hay nada que enviar.',
   'errors.chat.badAttachment': 'No se pudo guardar un adjunto.',
+  'errors.chat.groupName': 'Un grupo necesita un nombre, de {max} caracteres como máximo.',
+  'errors.chat.groupEmpty': 'Un grupo necesita a alguien más.',
+  'errors.chat.groupFull': 'Este grupo está lleno: otro miembro no cabría en un solo mensaje.',
+  'errors.chat.notAdmin': 'Solo un administrador de este grupo puede hacer eso.',
+  'errors.chat.notMember': 'Este no es un grupo del que formes parte.',
+  'errors.chat.notInGroup': 'Esa persona no está en este grupo.',
+  'errors.chat.leaveInstead': 'Para quitarte de un grupo, sal de él.',
 };

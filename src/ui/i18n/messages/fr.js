@@ -528,4 +528,11 @@ export const messages = {
   'errors.chat.tooLong': 'Ce message est trop long pour être chiffré d’un seul bloc. Envoyez moins de texte, ou moins d’images.',
   'errors.chat.empty': 'Il n’y a rien à envoyer.',
   'errors.chat.badAttachment': 'Une pièce jointe n’a pas pu être enregistrée.',
+  'errors.chat.groupName': 'Un groupe a besoin d’un nom, de {max} caractères au plus.',
+  'errors.chat.groupEmpty': 'Un groupe a besoin de quelqu’un d’autre.',
+  'errors.chat.groupFull': 'Ce groupe est complet : un membre de plus ne tiendrait pas dans un seul message.',
+  'errors.chat.notAdmin': 'Seul un administrateur de ce groupe peut faire cela.',
+  'errors.chat.notMember': 'Ce n’est pas un groupe dont vous faites partie.',
+  'errors.chat.notInGroup': 'Cette personne ne fait pas partie de ce groupe.',
+  'errors.chat.leaveInstead': 'Pour vous retirer d’un groupe, quittez-le.',
 };

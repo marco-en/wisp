@@ -9,6 +9,8 @@ export class MemoryBackend {
   #chatMessages = new Map(); // message id -> the opened DM (src/core/chats.js)
   #chatSessions = new Map(); // session id -> ratchet state (src/core/sessions.js)
   #strands = new Map(); // message id -> a strand log's entry (docs/MESSAGING.md §3.2)
+  #groups = new Map(); // group id -> the group's membership and epochs (src/core/groups.js)
+  #groupChains = new Map(); // chain id -> one sender chain's state (§4.5)
 
   async open() {}
 
@@ -69,6 +71,30 @@ export class MemoryBackend {
 
   async deleteChatSessions(ids) {
     for (const id of ids) this.#chatSessions.delete(id);
+  }
+
+  async loadGroups() {
+    return [...this.#groups.values()].map((record) => structuredClone(record));
+  }
+
+  async putGroups(records) {
+    for (const record of records) this.#groups.set(record.id, structuredClone(record));
+  }
+
+  async deleteGroups(ids) {
+    for (const id of ids) this.#groups.delete(id);
+  }
+
+  async loadGroupChains() {
+    return [...this.#groupChains.values()].map((record) => structuredClone(record));
+  }
+
+  async putGroupChains(records) {
+    for (const record of records) this.#groupChains.set(record.id, structuredClone(record));
+  }
+
+  async deleteGroupChains(ids) {
+    for (const id of ids) this.#groupChains.delete(id);
   }
 
   async loadStrands() {

@@ -60,12 +60,34 @@
 //
 // A message number is therefore capped at 2^24, far above the 2000-key skipped
 // cap that bounds how far a chain can run ahead of a receiver.
+//
+// ------------------------------------------------------- group sender chains
+//
+// Stage C adds the second half of §4.5: in an epoch, each member device holds
+// one **sender chain** — a random 32-byte chain key, distributed once to every
+// other member device over the pairwise sessions above — and steps it exactly
+// as the symmetric ratchet steps a pairwise chain. So a group of sixty costs
+// the same per message as a 1:1, and `receiveOnChain` below is `receiveEntry`
+// with the DH half removed: a sender chain never takes a root step, because
+// there is nothing to agree with when the key is shared by everyone.
+//
+// A group header is the same 38 bytes as a pairwise one, with the group id
+// where the ratchet key would be:
+//
+//   g   32 bytes   the group id, which binds the frame to the conversation
+//   pn   3 bytes   always zero: a sender chain has no previous chain
+//   n    3 bytes   this message's number in the chain
+//
+// So a group frame is indistinguishable in shape and length from a 1:1 one,
+// and `isChatBody` needs no change. Nothing in the frame says which chain it
+// belongs to: the lookup tag does, through the index a receiver keeps.
 
-import { b64url, concatBytes, fromB64url, isB64url, utf8 } from './encoding.js';
+import { b64url, concatBytes, fromB64url, isB64url, randomBytes, utf8 } from './encoding.js';
 import { PUBLIC_KEY_LENGTH, agree, gcmDecrypt, gcmEncrypt, generateX25519, hkdf, hmacSha256, sha256 } from './crypto.js';
 
 const NS = 'p2p-social/v1/chat/';
 const CONVO_NS = 'p2p-social/v1/convo/dm/';
+const GROUP_NS = 'p2p-social/v1/convo/group/';
 const ZERO32 = new Uint8Array(32);
 
 export const STATE_VERSION = 1;
@@ -96,6 +118,21 @@ const MAX_COUNTER = 2 ** 24 - 1;
 export async function convoIdOf(a, b) {
   const [low, high] = a < b ? [a, b] : [b, a];
   return b64url(await sha256(utf8(`${CONVO_NS}${low}/${high}`)));
+}
+
+/**
+ * The id of a group (§6.2): its creator and a random nonce, hashed. Not derived
+ * from any key, so re-keying a group never changes its id, and not derived from
+ * the member list, so the id says nothing about who is in it.
+ */
+export async function groupIdOf(creator, nonce) {
+  return b64url(await sha256(utf8(`${GROUP_NS}${creator}/${nonce}`)));
+}
+
+/** A fresh group id, and the nonce it was made from. */
+export async function newGroupId(creator) {
+  const nonce = b64url(randomBytes(16));
+  return { id: await groupIdOf(creator, nonce), nonce };
 }
 
 /**
@@ -516,4 +553,152 @@ export async function receiveInitial({
   const stepped = await step(fresh, found.header, { now });
   const taken = consumeWindow(stepped, await extendWindow(freshWindow(stepped), found.n + 1), found.n, { now });
   return taken && { ...taken, stepped: true };
+}
+
+// ---------------------------------------------------------- group sender chains
+
+/** Group header sizes: the same 38 bytes as a pairwise header without an ephemeral. */
+export const GROUP_HEADER_BYTES = HEADER_BYTES;
+
+/**
+ * The additional data every AES-GCM operation on a group frame is bound to:
+ *
+ *   g ‖ epoch ‖ root ‖ device
+ *
+ * A receiver knows all four before it decrypts anything, because the lookup
+ * tag names the chain and the chain names its sender. Binding them is what
+ * stops a frame being replayed into another group, another epoch, or — the one
+ * that matters most for sender keys — passed off as another member's.
+ */
+export function groupAD({ g, e, root, device }) {
+  const parts = [g, root, device];
+  if (!parts.every((part) => isB64url(part, PUBLIC_KEY_LENGTH))) throw new TypeError('malformed group AD');
+  if (!Number.isInteger(e) || e < 0 || e > 0xffffffff) throw new TypeError('malformed group AD');
+  const epoch = new Uint8Array(4);
+  new DataView(epoch.buffer).setUint32(0, e);
+  return concatBytes(fromB64url(g), epoch, fromB64url(root), fromB64url(device));
+}
+
+/**
+ * The header key of a sender chain, derived from the chain key it starts with.
+ * Fixed for the chain's life, because a sender chain takes no DH step: there is
+ * no new key for a root chain to come from. Everyone given the chain derives
+ * the same header key, and nobody else can.
+ */
+export const senderHeaderKey = async (ck) => b64url(await hkdf(fromB64url(ck), ZERO32, utf8(`${NS}group-header`), 32));
+
+function encodeGroupHeader({ g, pn = 0, n }) {
+  if (!(n >= 0 && n <= MAX_COUNTER)) throw new RangeError('chain too long');
+  const out = new Uint8Array(GROUP_HEADER_BYTES);
+  out.set(fromB64url(g), 0);
+  writeU24(out, 32, pn);
+  writeU24(out, 35, n);
+  return out;
+}
+
+function decodeGroupHeader(bytes) {
+  if (bytes.length !== GROUP_HEADER_BYTES) return null;
+  return { g: b64url(bytes.subarray(0, 32)), pn: readU24(bytes, 32), n: readU24(bytes, 35) };
+}
+
+/** The header of a group frame under one chain's header key at one number, or null. */
+export async function openGroupHeader(headerKey, h, ad, n) {
+  let header;
+  try {
+    header = decodeGroupHeader(await gcmDecrypt(fromB64url(headerKey), headerNonce(n), fromB64url(h), ad));
+  } catch {
+    return null;
+  }
+  return header && header.n === n ? header : null;
+}
+
+/** The id a chain is kept under: one per group, epoch and member device. */
+export const chainId = (g, e, device) => `${g}/${e}/${device}`;
+
+/**
+ * Our own sender chain for one epoch (§4.5). `ck0` is the key distributed to
+ * the other members, and it is kept so that a member who missed the
+ * distribution can be given the chain it asked for rather than the position we
+ * have reached. The epoch roll is what bounds how long that costs anything.
+ */
+export async function startSenderChain({ g, e, root, device, ck = b64url(randomBytes(32)), now = Date.now() }) {
+  return {
+    v: STATE_VERSION,
+    t: 'send',
+    id: chainId(g, e, device),
+    g,
+    e,
+    root,
+    device,
+    ad: b64url(groupAD({ g, e, root, device })),
+    ck0: ck,
+    ck,
+    n: 0,
+    hk: await senderHeaderKey(ck),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Another member device's sender chain, from the key they distributed. The
+ * field names are the receiving half of a pairwise session's — `ckr`, `nr`,
+ * `hkr`, `skipped` — so the tag window and the skipped-key machinery above
+ * work on it unchanged.
+ */
+export async function startReceiveChain({ g, e, root, device, ck, now = Date.now() }) {
+  return {
+    v: STATE_VERSION,
+    t: 'recv',
+    id: chainId(g, e, device),
+    g,
+    e,
+    root,
+    device,
+    ad: b64url(groupAD({ g, e, root, device })),
+    ckr: ck,
+    nr: 0,
+    hkr: await senderHeaderKey(ck),
+    skipped: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Take the next message key of our sender chain, with the header to put beside it. */
+export async function sendOnChain(chain, { now = Date.now() } = {}) {
+  const { ck, mk, nonce, tag } = await chainStep(chain.ck);
+  const header = encodeGroupHeader({ g: chain.g, n: chain.n });
+  const h = await gcmEncrypt(fromB64url(chain.hk), headerNonce(chain.n), header, fromB64url(chain.ad));
+  return { chain: { ...chain, ck, n: chain.n + 1, updatedAt: now }, mk, nonce, tag, h: b64url(h), n: chain.n };
+}
+
+/**
+ * Read one key entry against one sender chain: `receiveEntry` without the DH
+ * half. The tag says which message it is — in the keys kept aside for frames
+ * that have not arrived, or in the window derived ahead on the chain — and the
+ * header is read for what it confirms, that this frame belongs to this group.
+ *
+ * @returns {Promise<{ state, mk, nonce, tag, n } | null>}
+ */
+export async function receiveOnChain(chain, entry, { window = null, deep = false, now = Date.now() } = {}) {
+  const late = chain.skipped.findIndex((s) => s.tag === entry.t);
+  if (late !== -1) {
+    const used = chain.skipped[late];
+    const skipped = chain.skipped.filter((_, i) => i !== late);
+    return { state: { ...chain, skipped, updatedAt: now }, mk: used.mk, nonce: used.nonce, tag: used.tag, n: used.n };
+  }
+  if (!chain.ckr || !window) return null;
+  const ad = fromB64url(chain.ad);
+  const limit = deep ? SKIPPED_MAX : PRECOMPUTED_TAGS;
+  for (;;) {
+    const found = window.entries.find((e) => e.tag === entry.t);
+    if (found) {
+      const header = await openGroupHeader(chain.hkr, entry.h, ad, found.n);
+      if (!header || header.g !== chain.g) return null;
+      return consumeWindow(chain, window, found.n, { now });
+    }
+    if (!window.ck || window.entries.length >= limit) return null;
+    await extendWindow(window, Math.min(Math.max(4, window.entries.length), PRECOMPUTED_TAGS));
+  }
 }

@@ -10,6 +10,7 @@ import { Store } from '../../src/core/store.js';
 import { BlobStore } from '../../src/core/blobs.js';
 import { Chats } from '../../src/core/chats.js';
 import { Sessions } from '../../src/core/sessions.js';
+import { Groups } from '../../src/core/groups.js';
 import { makePostImage } from './images.js';
 
 function deleteDatabase(name) {
@@ -175,6 +176,89 @@ test('a ratcheted conversation survives closing the browser', async () => {
         ['through a real database', 'and back again'],
         'both messages, in order',
       );
+      alice.chats.stop();
+      bob.chats.stop();
+      alice.backend.close();
+      bob.backend.close();
+    });
+  });
+});
+
+test('a group conversation survives closing the browser', async () => {
+  // The group half of the test above (§9: two stores, `chats` and
+  // `groupChains`). What it checks that the Node tests cannot is that an
+  // epoch and a sender chain go through structuredClone and come back usable:
+  // a group that did not survive a reload would be a group whose members have
+  // to be invited again, and a chain that came back one step behind what it
+  // had sent would reuse a message key.
+  await withDatabase(async (name) => {
+    await withDatabase(async (otherName) => {
+      const open = async (dbName, identity) => {
+        const backend = new IdbBackend(dbName);
+        await backend.open();
+        const store = new Store(backend);
+        await store.open();
+        const blobs = await new BlobStore(backend).open();
+        const sessions = await new Sessions({ backend, store, identity }).open();
+        const groups = await new Groups({ backend, store, identity, sessions }).open();
+        const chats = await new Chats({ backend, store, blobs, identity, sessions, groups }).open();
+        return { backend, store, blobs, sessions, groups, chats, identity };
+      };
+      const deliver = (from, to) =>
+        to.store.ingestMany(from.store.authors().flatMap((a) => from.store.entries(a).map((e) => e.msg)));
+      const settle = async (fn, what) => {
+        for (let i = 0; i < 400; i++) {
+          if (fn()) return;
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        throw new Error(`timed out waiting for ${what}`);
+      };
+      const said = (person, id) =>
+        person.chats
+          .conversation(id)
+          .messages.map((m) => m.text)
+          .join(',');
+
+      const aliceKeys = await createIdentity();
+      const bobKeys = await createIdentity();
+      let alice = await open(name, aliceKeys);
+      let bob = await open(otherName, bobKeys);
+      await alice.store.publish(aliceKeys, 'profile', { name: 'Alice', enc: aliceKeys.encryptionPublicKey });
+      await bob.store.publish(bobKeys, 'profile', { name: 'Bob', enc: bobKeys.encryptionPublicKey });
+      await deliver(alice, bob);
+      await deliver(bob, alice);
+
+      const group = await alice.groups.create({ name: 'Through a database', members: [bobKeys.id] });
+      await deliver(alice, bob);
+      await settle(() => bob.groups.get(group.id), 'the invitation at Bob');
+      assertEqual(bob.groups.get(group.id).name, 'Through a database', 'the epoch arrived');
+
+      await alice.chats.send(group.id, { text: 'one' });
+      await deliver(alice, bob);
+      await settle(() => said(bob, group.id) === 'one', 'the first frame at Bob');
+      assert(bob.groups.chainCount > 0, 'Bob holds a sender chain');
+
+      // Both close the tab. The group and its chains are in IndexedDB only.
+      alice.chats.stop();
+      bob.chats.stop();
+      alice.backend.close();
+      bob.backend.close();
+      alice = await open(name, aliceKeys);
+      bob = await open(otherName, bobKeys);
+      assert((await bob.backend.loadGroupChains()).length > 0, 'the chain was stored');
+      assertEqual(bob.groups.get(group.id).epoch, 1, 'and the group with it');
+      assertEqual(said(bob, group.id), 'one', 'and the history');
+
+      // The chain carries on from where it was, rather than starting again.
+      await alice.chats.send(group.id, { text: 'two' });
+      await deliver(alice, bob);
+      await settle(() => said(bob, group.id) === 'one,two', 'the second frame at Bob');
+
+      // And a membership change still rolls the epoch on both sides.
+      await alice.groups.rename(group.id, 'Renamed after a reload');
+      await deliver(alice, bob);
+      await settle(() => bob.groups.get(group.id).epoch === 2, 'the new epoch at Bob');
+      assertEqual(bob.groups.get(group.id).name, 'Renamed after a reload', 'under its new name');
       alice.chats.stop();
       bob.chats.stop();
       alice.backend.close();

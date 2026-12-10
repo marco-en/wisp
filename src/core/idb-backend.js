@@ -8,6 +8,8 @@
 //   chatMessages  { id, partner, ... }  keyPath 'id'                     (v3)
 //   strands   { id, msg }   keyPath 'id', index 'author' on msg.author   (v4)
 //   chatSessions  { id, ... }  keyPath 'id'                              (v5)
+//   chats     { id, epochs, ... }  keyPath 'id': one per group            (v6)
+//   groupChains   { id, ... }  keyPath 'id': one per sender chain         (v6)
 //
 // Blob bytes and their metadata live apart so startup reads only the small
 // records, never the images.
@@ -28,8 +30,15 @@
 // one costs a session, which re-handshakes; losing the plaintext beside it in
 // chatMessages costs the message itself, which is why that store is written
 // first (§9).
+//
+// chats and groupChains are stage C's groups (src/core/groups.js). They are
+// two stores rather than the one §9's table names because they change at
+// completely different rates: a group's membership changes when somebody joins
+// or leaves, while a sender chain advances on every frame. Keeping the chains
+// out means a membership change is not rewritten under every message, and a
+// chain step does not rewrite the member list.
 
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 
 function done(request) {
   return new Promise((resolve, reject) => {
@@ -68,6 +77,8 @@ export class IdbBackend {
         db.createObjectStore('strands', { keyPath: 'id' }).createIndex('author', 'msg.author');
       }
       if (!db.objectStoreNames.contains('chatSessions')) db.createObjectStore('chatSessions', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: 'id' });
+      if (!db.objectStoreNames.contains('groupChains')) db.createObjectStore('groupChains', { keyPath: 'id' });
     };
     this.#db = await done(request);
     // Let a newer version of the app (in another tab) upgrade the schema.
@@ -160,6 +171,50 @@ export class IdbBackend {
     if (!ids.length) return;
     const tx = this.#db.transaction('chatSessions', 'readwrite', { durability: 'strict' });
     for (const id of ids) tx.objectStore('chatSessions').delete(id);
+    return committed(tx);
+  }
+
+  // ------------------------------------------------- groups and chains (v6)
+
+  async loadGroups() {
+    return done(this.#db.transaction('chats', 'readonly').objectStore('chats').getAll());
+  }
+
+  async putGroups(records) {
+    if (!records.length) return;
+    // Strict durability: a membership change we have already told the other
+    // members about would otherwise come back after a crash, and a removed
+    // member would be back in the group as far as this device is concerned.
+    const tx = this.#db.transaction('chats', 'readwrite', { durability: 'strict' });
+    for (const record of records) tx.objectStore('chats').put(record);
+    return committed(tx);
+  }
+
+  async deleteGroups(ids) {
+    if (!ids.length) return;
+    const tx = this.#db.transaction('chats', 'readwrite', { durability: 'strict' });
+    for (const id of ids) tx.objectStore('chats').delete(id);
+    return committed(tx);
+  }
+
+  async loadGroupChains() {
+    return done(this.#db.transaction('groupChains', 'readonly').objectStore('groupChains').getAll());
+  }
+
+  async putGroupChains(records) {
+    if (!records.length) return;
+    // Strict durability, as for chatSessions and for the same reason: a chain
+    // written back behind what we have already sent on would reuse a message
+    // key, which is the one thing a ratchet must never do.
+    const tx = this.#db.transaction('groupChains', 'readwrite', { durability: 'strict' });
+    for (const record of records) tx.objectStore('groupChains').put(record);
+    return committed(tx);
+  }
+
+  async deleteGroupChains(ids) {
+    if (!ids.length) return;
+    const tx = this.#db.transaction('groupChains', 'readwrite', { durability: 'strict' });
+    for (const id of ids) tx.objectStore('groupChains').delete(id);
     return committed(tx);
   }
 

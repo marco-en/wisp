@@ -538,4 +538,11 @@ export const messages = {
   'errors.chat.tooLong': 'This message is too long to encrypt in one piece. Send less text, or fewer images.',
   'errors.chat.empty': 'There is nothing to send.',
   'errors.chat.badAttachment': 'An attachment could not be stored.',
+  'errors.chat.groupName': 'A group needs a name, of {max} characters or fewer.',
+  'errors.chat.groupEmpty': 'A group needs somebody else in it.',
+  'errors.chat.groupFull': 'This group is full: another member would not fit in one message.',
+  'errors.chat.notAdmin': 'Only an admin of this group can do that.',
+  'errors.chat.notMember': 'This is not a group you are in.',
+  'errors.chat.notInGroup': 'That person is not in this group.',
+  'errors.chat.leaveInstead': 'To take yourself out of a group, leave it.',
 };

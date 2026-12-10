@@ -15,7 +15,8 @@
 //   { v: 2, createdAt, id, keys: { signing: { d, x }, encryption: { d, x } },
 //     messages: [msg, …],          the own logs, each seq 1 to the latest: the root
 //                                  log, then each device log it lists (§3.2)
-//     chats: { messages, state }?  conversation history (docs/MESSAGING.md §9)
+//     chats: { messages, groups, state }?  conversation history, and the groups
+//                                 this device is in (docs/MESSAGING.md §9)
 //     blobs: [{ hash, bytes }, …] } every image version the log or a conversation
 //                                  references and this browser holds
 //
