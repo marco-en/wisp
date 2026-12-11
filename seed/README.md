@@ -111,6 +111,43 @@ What it costs: a bug in Chromium's renderer would run as this user instead of be
 contained. The seed's user should therefore own nothing but the seed — and remember that
 what it does own is the seed's private key (§4).
 
+### The firewall
+
+**Nothing has to be opened inbound.** A seed makes connections; it never listens for one:
+
+- Trackers are outbound `wss://` (TCP 443), used only to pass offers and answers.
+- WebRTC is hole-punched. Both peers send UDP to each other's candidates, and a stateful
+  firewall lets the replies back in — UFW's default rules accept
+  `ctstate RELATED,ESTABLISHED` — which is the same mechanism that makes Wisp work on a
+  phone behind a home router.
+- Nothing in the seed binds a TCP port. Chromium's debugging port is bound to `127.0.0.1`
+  on an ephemeral port, for the driver only.
+
+So with `ufw default deny incoming` and `allow outgoing`, the seed works as it is. Check
+with `ufw status verbose` that outgoing really is allowed; if your box denies it, the seed
+needs `443/tcp` out (trackers), `3478/udp` out (STUN) and high UDP out (the peers).
+
+**One thing is worth opening anyway**, and it is the one way a box in a datacentre beats
+every phone on the network. A peer behind *symmetric* NAT (~10–20% of peers) cannot
+hole-punch: it sends from a port the seed never learns, because the seed's firewall drops
+the packet before ICE can see it, and so neither side can address the other. Normally that
+peer still gets everything through multi-hop gossip — but a newcomer who arrives when the
+*seed is the only peer online* has nobody to hop through, and sees the empty feed this whole
+utility exists to prevent. Letting its UDP in fixes exactly that case:
+
+```sh
+sudo ufw allow 32768:60999/udp        # Linux's ephemeral range: ip_local_port_range
+```
+
+What that exposes: nothing else on the box binds UDP there, and Chromium's ICE sockets
+ignore anything that is not a valid packet for a session they are already in. Narrower, if
+you prefer, is to pin the range Chromium uses with its `WebRtcUdpPortRange` policy (a file
+in `/etc/opt/chrome/policies/managed/`) and open only that — I have not verified that
+Chrome for Testing reads that directory, so check `chrome://policy` before trusting it.
+
+Either way this is optional: the seed is useful without it, and `peers` in the health line
+is how you will know whether it is finding anyone.
+
 ## 2. Configure it
 
 `seed.env`, beside `seed.js`, copied from `seed.env.example` and not committed. Every line

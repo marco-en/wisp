@@ -198,6 +198,17 @@ being enough:
 A seed at full stretch is 30 WebRTC connections and a few WebSockets: a rounding error on
 any VPS. The expensive part of this deployment is Chromium, not Wisp.
 
+**Firewall.** Nothing needs opening inbound: the trackers are outbound `wss://`, WebRTC is
+hole-punched, and a stateful firewall's `RELATED,ESTABLISHED` rule is what lets the replies
+back — exactly as on a phone behind a router. But there is one case where a public box can
+do what no phone can, short of running a relay (§5): a peer behind **symmetric NAT** cannot
+hole-punch with a firewalled seed, because its packets arrive from a port the seed never
+learns and are dropped before ICE sees them. Such a peer normally still gets everything
+through multi-hop gossip — except when the seed is the *only* peer online, which is the
+case a seed exists for. Allowing inbound UDP on the ephemeral range therefore buys the seed
+the ~10–20% of newcomers it would otherwise meet only through someone else
+(seed/README.md §1, "The firewall").
+
 ## 6. Files
 
 ```
