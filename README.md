@@ -173,7 +173,7 @@ http://localhost:8080/test/browser/.
 
 ## License
 
-Copyright (C) 2026 Marco Ennilo
+Copyright (C) 2026 marco-en
 
 Wisp is free software: you can redistribute it and/or modify it under the terms of the
 GNU Affero General Public License as published by the Free Software Foundation, either

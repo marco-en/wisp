@@ -24,7 +24,24 @@ Documentation=https://github.com/marco-en/wisp/blob/main/docs/SEED.md
 [Service]
 Type=simple
 WorkingDirectory=%h/wisp/seed
-ExecStart=/usr/bin/node seed.js
+; systemd reads no shell profile, so `node` is not on PATH here and nvm's node
+; is not in /usr/bin: a wrong path shows up as status=203/EXEC in the journal.
+; Keep the line that matches this box (`command -v node` says which), and
+; comment out the others.
+;
+; nvm, pinned by major version. nvm-exec sources nvm, selects $NODE_VERSION and
+; then execs, so systemd supervises node itself and a patch upgrade changes
+; nothing here:
+Environment=NODE_VERSION=24
+ExecStart=%h/.nvm/nvm-exec node seed.js
+;
+; a system Node (apt, NodeSource):
+;ExecStart=/usr/bin/node seed.js
+;
+; anything else, through a symlink you keep pointing at it — the unit then never
+; needs editing again:
+;   mkdir -p ~/.local/bin && ln -sfn "$(nvm which default)" ~/.local/bin/node
+;ExecStart=%h/.local/bin/node seed.js
 Restart=always
 RestartSec=10
 ; A browser that has been up for a week is the thing most likely to grow. The

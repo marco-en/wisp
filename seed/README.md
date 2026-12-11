@@ -202,10 +202,20 @@ systemctl --user enable --now wisp-seed
 journalctl --user -u wisp-seed -f
 ```
 
-Check the unit's two paths first: `WorkingDirectory=%h/wisp/seed` and
-`ExecStart=/usr/bin/node seed.js` (`which node` — a Node from nvm lives elsewhere). Without
-`enable-linger`, systemd stops your user's services when your last session ends, which on a
-VPS means the seed dies when you close the terminal.
+Without `enable-linger`, systemd stops your user's services when your last session ends,
+which on a VPS means the seed dies when you close the terminal.
+
+**Check `WorkingDirectory` and the Node path first.** systemd reads no shell profile, so
+`node` is not on `PATH` and an `ExecStart` that does not exist fails with
+`status=203/EXEC`. The unit ships with the three forms, one live and two commented:
+
+| Node from | `ExecStart` |
+|---|---|
+| **nvm** (shipped default) | `Environment=NODE_VERSION=24` plus `ExecStart=%h/.nvm/nvm-exec node seed.js`. `nvm-exec` sources nvm, selects that version and then `exec`s, so systemd supervises node itself and a patch upgrade changes nothing. Set the major to whatever `node -v` shows |
+| **apt / NodeSource** | `ExecStart=/usr/bin/node seed.js` |
+| **anywhere** | `mkdir -p ~/.local/bin && ln -sfn "$(nvm which default)" ~/.local/bin/node`, then `ExecStart=%h/.local/bin/node seed.js`. The unit never needs editing again; re-run the `ln` after a Node upgrade |
+
+After changing the unit: `systemctl --user daemon-reload && systemctl --user restart wisp-seed`.
 
 On a box with no user sessions to speak of, `tmux new -d 'node seed.js'` will do; you then
 have no restarts and no journal, so prefer the service.
