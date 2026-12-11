@@ -1,0 +1,20 @@
+{
+  "name": "wisp-seed",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An always-on Wisp peer: the app in a headless Chromium, so that someone who connects alone still meets the network.",
+  "license": "AGPL-3.0-or-later",
+  "author": "Marco Ennilo",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node seed.js",
+    "smoke": "node smoke.js",
+    "scenario": "node scenario.js"
+  },
+  "dependencies": {
+    "puppeteer": "^26.1.0"
+  }
+}

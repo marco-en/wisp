@@ -1,0 +1,178 @@
+# Wisp seed — runbook
+
+An always-on Wisp peer: the deployed app in a headless Chromium, in a tab that never
+closes, so that someone who opens Wisp when nobody else is around still meets a peer that
+holds the network. The design, and what it does and does not buy, is
+[docs/SEED.md](../docs/SEED.md).
+
+It is an ordinary peer. It has no privileges, no API and no special protocol; it collects
+what it hears, passes it on, and never posts.
+
+```sh
+node seed.js                  # reads seed.env from beside the script
+node seed.js --env ~/my.env   # or from wherever you keep it
+node seed.js --help
+npm run smoke                 # does the driver still fit the app? (no network, no real peers)
+```
+
+**It runs as you.** No root, no `/etc`, no system unit, nothing outside your own
+directories: a seed is one Node process and one browser, and both are happy in a home
+directory. The one thing that may want `sudo` is installing Node or a Chromium, and even
+that is avoidable — see below.
+
+## 1. A box
+
+1 vCPU, 2 GB RAM, 20 GB disk is plenty — Chromium is the expensive part, not Wisp. Keep the
+disk under about 60% full: the browser's storage quota is a share of what is *free*, so a
+full disk shrinks the archive rather than failing loudly.
+
+```sh
+git clone https://github.com/marco-en/wisp ~/wisp     # the seed lives in the repository
+cd ~/wisp/seed
+npm install                                           # puppeteer, and its own Chromium
+cp seed.env.example seed.env                          # then edit it; see §2
+node seed.js                                          # watch a few lines, then Ctrl-C
+```
+
+`npm install` puts a Chromium in `~/.cache/puppeteer`, which needs no privileges at all and
+is upgraded with the package. If the box already has one and you would rather use it, use
+`PUPPETEER_SKIP_DOWNLOAD=1 npm install` and set `WISP_CHROME` (on **Debian**,
+`apt install chromium` is a proper package with its dependencies: `/usr/bin/chromium`).
+Either way, **Ubuntu's `chromium` snap is the one to avoid** — a confined browser cannot
+open a `--user-data-dir` outside your home, and it fails in a way that looks like a Wisp
+bug. If puppeteer's Chromium won't start, it is missing system libraries, and its
+troubleshooting page lists them (`libnss3`, `libatk-bridge2.0-0`, `libgbm1`,
+`libxkbcommon0`, `libpango-1.0-0`, `libasound2`…) — the only `apt install` in this
+runbook, and there is no Dockerfile on purpose (docs/SEED.md §6).
+
+## 2. Configure it
+
+`seed.env`, beside `seed.js`, copied from `seed.env.example` and not committed. Every line
+is optional; this is a whole configuration:
+
+```sh
+WISP_NAME=Wisp Seed
+WISP_MODE=archive
+WISP_DATA_DIR=/home/you/.wisp-seed
+```
+
+It is read with Node's own `process.loadEnvFile`, so **a variable already set in the
+environment wins over the file** — handy for trying something for one run without editing
+anything:
+
+```sh
+WISP_MODE=relay node seed.js
+```
+
+| Variable | Default | What it does |
+|---|---|---|
+| `WISP_URL` | `https://marco-en.github.io/wisp/` | The app to run. Point it at a local `dist/` for a dry run |
+| `WISP_PROFILE` | `seed` | `?profile=`: which database and identity, 1–32 of `A-Za-z0-9_-` |
+| `WISP_NAME` | `Wisp Seed` | Published as its name. Changing it and restarting republishes |
+| `WISP_BIO` | a sentence saying what it is | Likewise. Empty for none |
+| `WISP_DATA_DIR` | `~/.wisp-seed` | Chromium's profile. **This is the identity and the archive** — back it up |
+| `WISP_MODE` | `archive` | `archive`: follow people, keep their images. `relay`: follow nobody, text only |
+| `WISP_IMAGES` | from the mode | `always` \| `unmetered` \| `never`, overriding the mode |
+| `WISP_FOLLOW` | — | Author ids to follow, comma-separated, whether or not it has heard of them |
+| `WISP_AUTOFOLLOW` | on in `archive` | Follow everyone the People page lists |
+| `WISP_FOLLOW_MAX` | `24` | Stop auto-following there: past the app's room budget a follow buys no room |
+| `WISP_RELOAD_HOURS` | `24` | Reload the page; this is how it picks up a new release. 0 to never |
+| `WISP_RESTART_HOURS` | `168` | Exit for systemd to restart, bounding anything that leaks. 0 to never |
+| `WISP_INTERVAL_SECONDS` | `60` | Between cycles (follow, then report health) |
+| `WISP_CHROME` | puppeteer's own | `executablePath` of the browser to run |
+| `WISP_TRACKERS` | — | `?trackers=`: exactly these, nothing learned or shared. Development only |
+| `WISP_NO_SANDBOX` | off | Last resort if Chromium's sandbox won't start. Prefer fixing the box |
+
+A bad value stops the process at once with `{"event":"fatal"}`, rather than halfway
+through onboarding.
+
+## 3. Run it
+
+A systemd **user** service, which needs no root and is managed with `--user`:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp deploy/wisp-seed.service ~/.config/systemd/user/
+loginctl enable-linger $USER          # keep it running when you log out
+systemctl --user daemon-reload
+systemctl --user enable --now wisp-seed
+journalctl --user -u wisp-seed -f
+```
+
+Check the unit's two paths first: `WorkingDirectory=%h/wisp/seed` and
+`ExecStart=/usr/bin/node seed.js` (`which node` — a Node from nvm lives elsewhere). Without
+`enable-linger`, systemd stops your user's services when your last session ends, which on a
+VPS means the seed dies when you close the terminal.
+
+On a box with no user sessions to speak of, `tmux new -d 'node seed.js'` will do; you then
+have no restarts and no journal, so prefer the service.
+
+The first start writes `{"event":"onboarded"}` once — the identity now exists in
+`WISP_DATA_DIR` and that line never appears again. Then, once a minute:
+
+```json
+{"t":"…","event":"health","up":3600,"peers":6,"trackers":[3,4],"rooms":9,
+ "messages":812,"storageMB":94,"heapMB":210}
+```
+
+`trackers` is `[connected, known]`, `rooms` the author rooms it sits in, `messages` every
+message it holds from anyone. **It is working when `peers` and `messages` grow.** Watch for:
+
+| Symptom | Means |
+|---|---|
+| `peers: 0` for ten minutes | Nobody else is online, or discovery is broken — check `trackers` |
+| `trackers: [0, n]` | No tracker answers: outbound `wss://` blocked, or they are all down |
+| `messages` flat for a day while `peers > 0` | It meets peers but gets nothing: suspect a protocol version mismatch after a release |
+| `heapMB` past ~1200 | Lower `WISP_RELOAD_HOURS` |
+| `event: fatal`, repeatedly | Read the `detail`; systemd is restarting it in a loop |
+
+## 4. Look after it
+
+- **Back up `WISP_DATA_DIR`.** It holds the only copy of the seed's identity, and of
+  whatever it has collected that nobody else still has. `systemctl --user stop wisp-seed`,
+  `tar` it, start again — weekly is plenty. It is also the only way to move the seed to
+  another box without the network seeing a brand-new stranger.
+- **Run a second one**, on another provider, each following the other's id
+  (`WISP_FOLLOW`). Then a reboot, an outage or a bad release leaves one standing.
+- **Changing the name, the bio or the mode** is an edit to `seed.env` and
+  `systemctl --user restart wisp-seed`. The identity does not change.
+- **Upgrading the app** needs nothing: the daily reload picks up whatever GitHub Pages is
+  serving. Upgrading the *driver* is `git pull` and a restart.
+- **The disk holds other people's posts, and in `archive` mode their pictures**,
+  unencrypted and unmoderated, because that is what replication is (docs/SEED.md §8).
+  Their private messages pass through as ciphertext it cannot read.
+- **The box holds the seed's private key.** Stolen, someone can speak as the seed; they
+  still cannot touch anyone else's log, because every message is signed. Keep it to its own
+  unprivileged user, and assume the box will eventually be rooted.
+
+## 5. When the app changes
+
+The driver clicks what a person would click, through the class names the UI sets for the
+browser tests (`.composer`, `.follow`, `.status-list`, `input[name=…]` — the full list is
+in docs/SEED.md §7). `npm run smoke` builds the app, serves it with the mock tracker in a
+throwaway profile, and checks that the seed onboards, publishes its profile, settles its
+settings, follows an id exactly once, reads the people list without unfollowing anyone
+(the same button toggles both ways), reports health with a tracker connected, and keeps its
+identity and archive across a restart. Run it after touching the UI; it needs no internet
+and talks to no real peer.
+
+```sh
+cd seed && CHROME_PATH="$(which chromium)" npm run smoke
+```
+
+`npm run scenario` is the other one, and it checks the reason the seed exists: Alice posts
+and leaves, Bob arrives alone, and Bob must see her post with nothing online but the seed.
+Three separate browsers (so none can meet over BroadcastChannel) and the mock tracker
+again, about a minute, no public network. It is also the one test that exercises the seed
+as a process — started like the service starts it, read through its health lines.
+
+```
+✔ alice posted
+✔ the seed met her and holds her log: {…,"peers":1,"rooms":2,"messages":6,…}
+✔ alice is gone
+✔ bob, who met nobody but the seed, sees her post 0.7 s after opening the feed
+```
+
+Between them they leave the protocol itself to the app's own `npm test`,
+`npm run test:browser` and `npm run test:live`: the seed adds no protocol code, which is
+the point of running the real app rather than writing a peer.

@@ -1,0 +1,39 @@
+; An always-on Wisp peer, as a systemd *user* service: no root, no /etc,
+; nothing outside your own home (seed/README.md).
+;
+;   mkdir -p ~/.config/systemd/user
+;   cp deploy/wisp-seed.service ~/.config/systemd/user/
+;   loginctl enable-linger $USER          # keep it running when you log out
+;   systemctl --user daemon-reload
+;   systemctl --user enable --now wisp-seed
+;   systemctl --user status wisp-seed
+;   journalctl --user -u wisp-seed -f
+;
+; Check the two paths below against your box: `which node`, and where you
+; cloned the repository. Configuration is seed.env beside seed.js; add
+; `--env %h/elsewhere.env` to ExecStart to keep it somewhere else.
+;
+; The driver exits rather than trying to repair itself: exit 0 is its scheduled
+; restart (WISP_RESTART_HOURS), exit 1 a failure. Both are handled by
+; Restart=always, and neither touches WISP_DATA_DIR, where the identity lives.
+
+[Unit]
+Description=Wisp seed peer
+Documentation=https://github.com/marco-en/wisp/blob/main/docs/SEED.md
+
+[Service]
+Type=simple
+WorkingDirectory=%h/wisp/seed
+ExecStart=/usr/bin/node seed.js
+Restart=always
+RestartSec=10
+; A browser that has been up for a week is the thing most likely to grow. The
+; driver reloads the page daily and exits weekly; this is the backstop. In a
+; user service it needs the memory controller delegated (the default on
+; cgroup v2); where it is not, systemd ignores it and says so in the log.
+MemoryMax=1500M
+; The data directory is the identity: keep it to you.
+UMask=0077
+
+[Install]
+WantedBy=default.target

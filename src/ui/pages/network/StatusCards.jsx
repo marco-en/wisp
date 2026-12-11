@@ -152,7 +152,7 @@ export function PeersCard() {
   return (
     <Section title={t('network.peersTitle', { count: peers.length })}>
       {peers.length ? (
-        <StatusList>
+        <StatusList className="peers">
           {peers.map((peer, i) => {
             const roomAuthor = peer.topic?.startsWith(AUTHOR_TOPIC_PREFIX) ? peer.topic.slice(AUTHOR_TOPIC_PREFIX.length) : null;
             return (

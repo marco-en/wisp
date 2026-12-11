@@ -5,7 +5,9 @@ peers, IndexedDB for storage, WebCrypto for signatures and encryption. The inter
 is React + Material UI, built with Vite; the core and networking layers are plain
 ES modules with no dependencies.
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+See [docs/DESIGN.md](docs/DESIGN.md) for the architecture, and
+[docs/SEED.md](docs/SEED.md) for an always-on peer on a server, so that someone who
+connects when nobody else is around still sees a network.
 
 ## Try it
 
