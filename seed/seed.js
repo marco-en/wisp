@@ -97,6 +97,25 @@ function noBrowser(error, cfg) {
   );
 }
 
+/**
+ * Chromium started and refused to run without a sandbox it cannot get. Not
+ * worked around silently: dropping the sandbox is the operator's decision,
+ * because this process renders what strangers wrote.
+ */
+function noSandbox() {
+  return new ConfigError(
+    'Chromium cannot start its sandbox. Ubuntu 23.10+ and some other distributions\n' +
+      'stop unprivileged processes from using user namespaces, which is what the\n' +
+      'sandbox is built on.\n\n' +
+      'Quickest, no root — in seed.env:\n\n' +
+      '  WISP_NO_SANDBOX=1\n\n' +
+      'That drops the renderer sandbox. A seed renders posts written by strangers, so\n' +
+      'keep it in a user of its own with nothing else in it.\n\n' +
+      'Better, root once — let this one browser use user namespaces, and keep the\n' +
+      'sandbox: the AppArmor profile under "No usable sandbox" in seed/README.md §1.',
+  );
+}
+
 async function launch(cfg) {
   let browser;
   try {
@@ -117,9 +136,11 @@ async function launch(cfg) {
       ],
     });
   } catch (error) {
-    if (/could not find (chrome|chromium|browser)|not found at the configured/i.test(String(error?.message))) {
+    const message = String(error?.message);
+    if (/could not find (chrome|chromium|browser)|not found at the configured/i.test(message)) {
       throw noBrowser(error, cfg);
     }
+    if (/no usable sandbox|user namespace|suid sandbox/i.test(message)) throw noSandbox();
     throw error;
   }
   // Ask for durable storage up front, so navigator.storage.persist() in the

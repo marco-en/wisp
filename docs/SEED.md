@@ -236,7 +236,7 @@ root to read.
 | `WISP_INTERVAL_SECONDS` | `60` | Between cycles: follow, then report health |
 | `WISP_CHROME` | puppeteer's own | `executablePath`: the system Chromium instead of the downloaded one |
 | `WISP_TRACKERS` | — | `?trackers=`: exactly these. Development and the smoke test |
-| `WISP_NO_SANDBOX` | off | Last resort if Chromium's sandbox won't start |
+| `WISP_NO_SANDBOX` | off | Run Chromium with no sandbox (Ubuntu 23.10+, unless the browser is granted user namespaces) |
 
 A bad value stops the process at once rather than halfway through onboarding: a seed is
 unattended, and a typo in an author id would otherwise be a follow that silently never
@@ -281,6 +281,13 @@ directly, once, in the runbook:
   page lists (`libnss3`, `libatk-bridge2.0-0`, `libgbm1`, `libxkbcommon0`,
   `libpango-1.0-0`, `libasound2`…) — the only line in the runbook that really wants
   `sudo`, and it wants it once.
+- **If it starts and dies with "No usable sandbox"**, the box forbids unprivileged user
+  namespaces, which is where Chromium's sandbox comes from (Ubuntu 23.10+, AppArmor). The
+  seed does not quietly add `--no-sandbox`: the sandbox is what contains a bug in the code
+  that decodes a stranger's image, so dropping it is the operator's decision, taken by
+  setting `WISP_NO_SANDBOX=1`. The alternative keeps it — an AppArmor profile granting
+  `userns` to that one binary, in seed/README.md §1 — and is worth the one `sudo` on a box
+  that will run for months.
 
 ## 7. Operating it
 
@@ -378,7 +385,8 @@ test.
 
 | Case | Behaviour | Handling |
 |---|---|---|
-| No browser installed, or `WISP_CHROME` wrong | Nothing starts | Plain-text instructions (`npx puppeteer browsers install chrome`) and exit 1, not a stack trace: it is a box missing one command |
+| No browser installed, or `WISP_CHROME` wrong | Nothing starts | Plain-text instructions (`npm run browser`) and exit 1, not a stack trace: it is a box missing one command |
+| Chromium gets no sandbox (Ubuntu 23.10+) | Nothing starts | Plain-text instructions and exit 1: the AppArmor profile that keeps the sandbox, or `WISP_NO_SANDBOX=1`, never chosen silently |
 | Chromium crashes or is killed | The driver's `disconnected` fires | Log `fatal`, exit 1, systemd starts a clean browser; the identity is in the profile dir |
 | Driver crashes | systemd `Restart=always` | A fresh browser on the same profile dir, ten seconds later |
 | Page boot fails (`.fatal`) | No services at all | Its text goes in the log, then exit 1 — a boot failure is a bad deploy or a broken box, not something to retry silently |

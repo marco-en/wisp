@@ -64,6 +64,53 @@ troubleshooting page lists them (`libnss3`, `libatk-bridge2.0-0`, `libgbm1`,
 `libxkbcommon0`, `libpango-1.0-0`, `libasound2`…) — the only `apt install` this runbook
 really wants, and there is no Dockerfile on purpose (docs/SEED.md §6).
 
+### No usable sandbox
+
+On Ubuntu 23.10+ (and anything else that sets
+`kernel.apparmor_restrict_unprivileged_userns=1`) Chromium stops before it starts:
+
+```
+FATAL ... No usable sandbox! If you are running on Ubuntu 23.10+ or another Linux
+distro that has disabled unprivileged user namespaces with AppArmor ...
+```
+
+Chromium's sandbox is built on user namespaces, and an unprivileged process is no longer
+allowed to create one. Two ways out, and the seed does **not** pick one for you, because
+this process renders text and images written by strangers and the sandbox is what contains
+a bug in that.
+
+**Keep the sandbox** — one file, root once, and only this browser is affected:
+
+```sh
+sudo tee /etc/apparmor.d/wisp-seed-chrome >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile wisp-seed-chrome /home/*/.cache/puppeteer/chrome/*/chrome-linux64/chrome flags=(unconfined) {
+  userns,
+  include if exists <local/wisp-seed-chrome>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/wisp-seed-chrome
+```
+
+Point the path at whatever `WISP_CHROME` names if you use a system browser instead
+(`/usr/bin/google-chrome-stable`, `/usr/bin/chromium`). If `apparmor_parser` rejects
+`userns`, the AppArmor on that box is too old to grant it per-binary, and the blunt
+equivalent is `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (persist it
+in `/etc/sysctl.d/60-apparmor-userns.conf`) — which turns the restriction off for
+everything, not just this browser.
+
+**Or drop the sandbox** — no root, immediate, in `seed.env`:
+
+```sh
+WISP_NO_SANDBOX=1
+```
+
+What it costs: a bug in Chromium's renderer would run as this user instead of being
+contained. The seed's user should therefore own nothing but the seed — and remember that
+what it does own is the seed's private key (§4).
+
 ## 2. Configure it
 
 `seed.env`, beside `seed.js`, copied from `seed.env.example` and not committed. Every line
@@ -100,7 +147,7 @@ WISP_MODE=relay node seed.js
 | `WISP_INTERVAL_SECONDS` | `60` | Between cycles (follow, then report health) |
 | `WISP_CHROME` | puppeteer's own | `executablePath` of the browser to run |
 | `WISP_TRACKERS` | — | `?trackers=`: exactly these, nothing learned or shared. Development only |
-| `WISP_NO_SANDBOX` | off | Last resort if Chromium's sandbox won't start. Prefer fixing the box |
+| `WISP_NO_SANDBOX` | off | Run Chromium with no sandbox. Needed on Ubuntu 23.10+ unless you grant the browser user namespaces — see §1, "No usable sandbox" |
 
 A bad value stops the process at once with `{"event":"fatal"}`, rather than halfway
 through onboarding.
