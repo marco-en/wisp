@@ -29,21 +29,28 @@ full disk shrinks the archive rather than failing loudly.
 ```sh
 git clone https://github.com/marco-en/wisp ~/wisp     # the seed lives in the repository
 cd ~/wisp/seed
-npm install                                           # puppeteer, and its own Chromium
+npm install                                           # puppeteer
+npx puppeteer browsers install chrome                 # the browser it drives
 cp seed.env.example seed.env                          # then edit it; see §2
 node seed.js                                          # watch a few lines, then Ctrl-C
 ```
 
-`npm install` puts a Chromium in `~/.cache/puppeteer`, which needs no privileges at all and
-is upgraded with the package. If the box already has one and you would rather use it, use
-`PUPPETEER_SKIP_DOWNLOAD=1 npm install` and set `WISP_CHROME` (on **Debian**,
-`apt install chromium` is a proper package with its dependencies: `/usr/bin/chromium`).
-Either way, **Ubuntu's `chromium` snap is the one to avoid** — a confined browser cannot
-open a `--user-data-dir` outside your home, and it fails in a way that looks like a Wisp
-bug. If puppeteer's Chromium won't start, it is missing system libraries, and its
+**Install the browser as its own step.** `npm install` is meant to do it through
+puppeteer's install script, but recent npm declines a package's install scripts until you
+allow them — and then `node seed.js` stops with `Could not find Chrome`. The command above
+is the fix, is safe to repeat, needs no privileges, and puts the browser in
+`~/.cache/puppeteer`, where puppeteer upgrades it with the package.
+
+If the box already has a Chromium and you would rather use that, `PUPPETEER_SKIP_DOWNLOAD=1
+npm install` and set `WISP_CHROME` instead — on **Debian**, `apt install chromium` is a
+proper package with its dependencies (`/usr/bin/chromium`). **Ubuntu's `chromium` snap is
+the one to avoid**: a confined browser cannot open a `--user-data-dir` outside your home,
+and it fails in a way that looks like a Wisp bug.
+
+If the browser is there but will not start, it is missing system libraries, and puppeteer's
 troubleshooting page lists them (`libnss3`, `libatk-bridge2.0-0`, `libgbm1`,
-`libxkbcommon0`, `libpango-1.0-0`, `libasound2`…) — the only `apt install` in this
-runbook, and there is no Dockerfile on purpose (docs/SEED.md §6).
+`libxkbcommon0`, `libpango-1.0-0`, `libasound2`…) — the only `apt install` in this runbook,
+and there is no Dockerfile on purpose (docs/SEED.md §6).
 
 ## 2. Configure it
 

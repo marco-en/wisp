@@ -72,23 +72,54 @@ async function go(page, hash) {
   await sleep(200);
 }
 
+/**
+ * There is no browser, or not the one asked for. A stack trace is no help
+ * here — it is a box that needs one command — so this says which.
+ */
+function noBrowser(error, cfg) {
+  // The first line of puppeteer's message, without the advice it trails it
+  // with: the advice below is the one that applies here.
+  const detail = String(error?.message ?? error)
+    .split('\n')[0]
+    .replace(/\s*This can occur.*$/i, '')
+    .trim();
+  return new ConfigError(
+    `${detail}\n\n` +
+      (cfg.chrome
+        ? `WISP_CHROME is ${cfg.chrome}. Check that it is there and runs, or remove it\nand install one for this user:\n`
+        : 'Install a browser for this user:\n') +
+      '\n  npx puppeteer browsers install chrome\n\n' +
+      'It goes in ~/.cache/puppeteer and needs no privileges. `npm install` does not\n' +
+      'always do it: recent npm declines a package\'s install scripts until allowed.\n' +
+      'Or set WISP_CHROME to a browser the box already has (/usr/bin/chromium).',
+  );
+}
+
 async function launch(cfg) {
-  const browser = await puppeteer.launch({
-    headless: true,
-    executablePath: cfg.chrome ?? undefined,
-    userDataDir: `${cfg.dataDir}/chrome`,
-    args: [
-      '--no-first-run',
-      '--no-default-browser-check',
-      // The seed's tab is its only tab and must keep running at full speed.
-      '--disable-background-timer-throttling',
-      '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      // Small /dev/shm on a VPS otherwise kills the renderer under load.
-      '--disable-dev-shm-usage',
-      ...(cfg.noSandbox ? ['--no-sandbox'] : []),
-    ],
-  });
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      headless: true,
+      executablePath: cfg.chrome ?? undefined,
+      userDataDir: `${cfg.dataDir}/chrome`,
+      args: [
+        '--no-first-run',
+        '--no-default-browser-check',
+        // The seed's tab is its only tab and must keep running at full speed.
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
+        // Small /dev/shm on a VPS otherwise kills the renderer under load.
+        '--disable-dev-shm-usage',
+        ...(cfg.noSandbox ? ['--no-sandbox'] : []),
+      ],
+    });
+  } catch (error) {
+    if (/could not find (chrome|chromium|browser)|not found at the configured/i.test(String(error?.message))) {
+      throw noBrowser(error, cfg);
+    }
+    throw error;
+  }
   // Ask for durable storage up front, so navigator.storage.persist() in the
   // app is granted: without it Chromium may evict the whole archive under
   // disk pressure, identity included.
@@ -261,34 +292,36 @@ export { followConfigured, followKnown, health, go };
 
 async function main() {
   let cfg;
-  let envFile;
+  let started;
+  // Everything a person has to fix before the seed can run: a bad value, a
+  // missing environment file, no browser. Reported as plain text, not as a log
+  // line, because whoever just typed the command is the one reading it and
+  // there is nothing yet to correlate it with.
   try {
     const args = loadEnv();
     if (args.help) {
       console.log(USAGE);
       return process.exit(0);
     }
-    envFile = args.envFile;
     cfg = config();
+    log('start', {
+      envFile: args.envFile,
+      url: cfg.url,
+      profile: cfg.profile,
+      mode: cfg.mode,
+      images: cfg.images,
+      autofollow: cfg.autofollow,
+      follow: cfg.follow.length,
+      dataDir: cfg.dataDir,
+    });
+    started = await start(cfg);
   } catch (error) {
     if (!(error instanceof ConfigError)) throw error;
-    // Plain text, not a log line: a configuration mistake is read by the person
-    // who just typed the command, before there is anything to correlate it with.
     console.error(error.message);
     process.exit(1);
   }
-  log('start', {
-    envFile,
-    url: cfg.url,
-    profile: cfg.profile,
-    mode: cfg.mode,
-    images: cfg.images,
-    autofollow: cfg.autofollow,
-    follow: cfg.follow.length,
-    dataDir: cfg.dataDir,
-  });
 
-  const { browser, page } = await start(cfg);
+  const { browser, page } = started;
   let stopping = false;
   browser.on('disconnected', () => {
     if (stopping) return;

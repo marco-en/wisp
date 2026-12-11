@@ -257,9 +257,14 @@ named volume you back up.
 The one thing Docker would have solved is Chromium's system libraries, so solve it
 directly, once, in the runbook:
 
-- **Anywhere, and the default** — plain `npm install` puts a Chromium in
-  `~/.cache/puppeteer`: no privileges, upgraded with the package. If it won't start it is
-  missing system libraries, and puppeteer's troubleshooting page lists them (`libnss3`,
+- **Anywhere, and the default** — `npm install` followed by
+  `npx puppeteer browsers install chrome` puts a Chromium in `~/.cache/puppeteer`: no
+  privileges, upgraded with the package. The second command is not redundant: puppeteer's
+  install script would do it, but recent npm declines a package's install scripts until
+  allowed, and the failure then surfaces at the seed's first launch rather than at install
+  time — which is why `launch()` turns it into instructions instead of a stack trace. If
+  the browser is there but won't start it is missing system libraries, and puppeteer's
+  troubleshooting page lists them (`libnss3`,
   `libatk-bridge2.0-0`, `libgbm1`, `libxkbcommon0`, `libpango-1.0-0`, `libasound2`…) —
   the only line in the runbook that wants `sudo`, and it wants it once.
 - **Debian** — if the box already has `apt install chromium` (a proper package with its
@@ -365,6 +370,7 @@ test.
 
 | Case | Behaviour | Handling |
 |---|---|---|
+| No browser installed, or `WISP_CHROME` wrong | Nothing starts | Plain-text instructions (`npx puppeteer browsers install chrome`) and exit 1, not a stack trace: it is a box missing one command |
 | Chromium crashes or is killed | The driver's `disconnected` fires | Log `fatal`, exit 1, systemd starts a clean browser; the identity is in the profile dir |
 | Driver crashes | systemd `Restart=always` | A fresh browser on the same profile dir, ten seconds later |
 | Page boot fails (`.fatal`) | No services at all | Its text goes in the log, then exit 1 — a boot failure is a bad deploy or a broken box, not something to retry silently |
