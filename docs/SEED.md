@@ -257,22 +257,30 @@ named volume you back up.
 The one thing Docker would have solved is Chromium's system libraries, so solve it
 directly, once, in the runbook:
 
-- **Anywhere, and the default** — `npm install` followed by
-  `npx puppeteer browsers install chrome` puts a Chromium in `~/.cache/puppeteer`: no
-  privileges, upgraded with the package. The second command is not redundant: puppeteer's
-  install script would do it, but recent npm declines a package's install scripts until
-  allowed, and the failure then surfaces at the seed's first launch rather than at install
-  time — which is why `launch()` turns it into instructions instead of a stack trace. If
-  the browser is there but won't start it is missing system libraries, and puppeteer's
-  troubleshooting page lists them (`libnss3`,
-  `libatk-bridge2.0-0`, `libgbm1`, `libxkbcommon0`, `libpango-1.0-0`, `libasound2`…) —
-  the only line in the runbook that wants `sudo`, and it wants it once.
-- **Debian** — if the box already has `apt install chromium` (a proper package with its
-  dependencies), `PUPPETEER_SKIP_DOWNLOAD=1 npm install` plus
-  `WISP_CHROME=/usr/bin/chromium` keeps the install to one small npm package.
-- **Ubuntu** — its `chromium` is a snap, and a confined browser cannot open a
-  `--user-data-dir` outside the user's home, so it fails in a way that looks like a Wisp
-  bug. Use puppeteer's.
+- **Anywhere, and the default** — `npm install`, then `npm run browser`, which puts a
+  Chromium in `~/.cache/puppeteer`: no privileges, upgraded with the package. Two things
+  make that a step of its own rather than a detail, and both bit on the first real
+  deployment:
+  - puppeteer's install script would fetch the browser, but recent npm declines a
+    package's install scripts until allowed, so the failure surfaces at the seed's first
+    launch instead of at install time. Hence `launch()` turning it into instructions
+    rather than a stack trace (§9).
+  - the download is a zip, and a minimal VPS has no `unzip`. `@puppeteer/browsers` will
+    extract in process instead, if it can resolve the optional peer `yauzl` — so this
+    package depends on `yauzl` itself, and needs no `unzip` and no root. That only works
+    for the *local* CLI: `npx puppeteer browsers install chrome` fetches a copy of its own
+    under `~/.npm/_npx` which cannot see this package's `node_modules`, and fails with
+    "no zip archiver is available". `npm run browser` is the form that works.
+- **A browser the box already has** — `PUPPETEER_SKIP_DOWNLOAD=1 npm install` plus
+  `WISP_CHROME`. On Debian, `apt install chromium` is a proper package with its
+  dependencies (`/usr/bin/chromium`). On Ubuntu, Google Chrome's own `.deb`
+  (`/usr/bin/google-chrome-stable`), because Ubuntu's `chromium` is a snap and a confined
+  browser cannot open a `--user-data-dir` outside the user's home — it fails in a way that
+  looks like a Wisp bug.
+- **If it won't start**, it is missing system libraries, which puppeteer's troubleshooting
+  page lists (`libnss3`, `libatk-bridge2.0-0`, `libgbm1`, `libxkbcommon0`,
+  `libpango-1.0-0`, `libasound2`…) — the only line in the runbook that really wants
+  `sudo`, and it wants it once.
 
 ## 7. Operating it
 

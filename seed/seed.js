@@ -88,9 +88,11 @@ function noBrowser(error, cfg) {
       (cfg.chrome
         ? `WISP_CHROME is ${cfg.chrome}. Check that it is there and runs, or remove it\nand install one for this user:\n`
         : 'Install a browser for this user:\n') +
-      '\n  npx puppeteer browsers install chrome\n\n' +
+      '\n  cd seed && npm run browser\n\n' +
       'It goes in ~/.cache/puppeteer and needs no privileges. `npm install` does not\n' +
-      'always do it: recent npm declines a package\'s install scripts until allowed.\n' +
+      "do it: recent npm declines a package's install scripts until allowed. Run it\n" +
+      'through npm, not `npx puppeteer ...`, which fetches a copy of its own that\n' +
+      'cannot see the unzip library this package depends on for boxes without one.\n' +
       'Or set WISP_CHROME to a browser the box already has (/usr/bin/chromium).',
   );
 }
