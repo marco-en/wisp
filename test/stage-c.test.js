@@ -35,6 +35,7 @@ import {
   sameMembership,
 } from '../src/core/epochs.js';
 import { createBackup, openBackup, restoreBackup } from '../src/core/backup.js';
+import { createDeviceService } from '../src/net/pairing.js';
 import { createDevice } from './helpers.js';
 
 // ------------------------------------------------------------------ fixtures
@@ -776,6 +777,99 @@ test('a group message is readable on the sender’s other device', async () => {
   await converge(a, b, phone);
   await settle(() => said(b, group.id).includes('and from the phone'), 'Bob reads both');
   close(a, b, phone);
+});
+
+test('removing a device rolls every group and drops the sessions with it', async () => {
+  // §12: a device taken out of an identity keeps what it already holds, so
+  // what removal can do is stop anything new reaching it. That is a new epoch
+  // for every group — the removed device holds this epoch's chains — and the
+  // pairwise sessions with it dropped.
+  const a = await createPerson('Alice');
+  const b = await createPerson('Bob');
+  const { identity: phoneIdentity, link } = await createDevice(a.identity, 'Phone');
+  await a.store.publish(a.identity, 'device', link);
+  await gossip(a, b);
+  const phone = await createPerson(null, {
+    identity: phoneIdentity,
+    seed: a.store.authors().flatMap((author) => a.store.entries(author).map((e) => e.msg)),
+  });
+  await gossip(a, b, phone);
+
+  const group = await a.groups.create({ name: 'Trip', members: [b.identity.id] });
+  await converge(a, b, phone);
+  await settle(() => phone.groups.get(group.id), 'the phone is in the group');
+  await a.chats.send(group.id, { text: 'while the phone was mine' });
+  await converge(a, b, phone);
+  await settle(() => said(phone, group.id) === 'while the phone was mine', 'the phone read it');
+  assert.ok(a.sessions.count > 0, 'Alice holds a session with her own phone');
+  assert.ok(a.groups.indexOf(group.id).some((d) => d.device === phoneIdentity.author), 'the epoch lists the phone');
+
+  const devices = createDeviceService({
+    backend: a.backend,
+    store: a.store,
+    identity: a.identity,
+    network: null,
+    sessions: a.sessions,
+    groups: a.groups,
+  });
+  const done = await devices.remove(phoneIdentity.author);
+  assert.equal(done.groups, 1, 'the one group was re-keyed');
+  assert.ok(done.sessions > 0, 'and the sessions with the phone were dropped');
+  assert.equal(a.groups.get(group.id).epoch, 2, 'which is a new epoch');
+  // Refreshing our own member record is what takes the device out of the
+  // membership as well as out of the keys: it would otherwise keep a clock
+  // index for a device nothing will be addressed to again.
+  assert.ok(!a.groups.indexOf(group.id).some((d) => d.device === phoneIdentity.author), 'and the epoch no longer lists it');
+
+  await converge(a, b, phone);
+  await a.chats.send(group.id, { text: 'and now it is not' });
+  await converge(a, b, phone);
+  await settle(() => said(b, group.id) === 'while the phone was mine,and now it is not', 'Bob reads both');
+  assert.equal(said(phone, group.id), 'while the phone was mine', 'the phone keeps what it had and reads nothing after');
+  close(a, b, phone);
+});
+
+test('a group we have left stays a group, with its history and no composer', async () => {
+  // Without this the records of a left group would key a conversation that
+  // nothing claims, and the list would show a person whose name is a group id.
+  const [a, b, c] = await three();
+  const group = await a.groups.create({ name: 'Trip', members: [b.identity.id, c.identity.id] });
+  await converge(a, b, c);
+  await a.chats.send(group.id, { text: 'while carol was here' });
+  await converge(a, b, c);
+  await settle(() => said(c, group.id) === 'while carol was here', 'Carol read it');
+
+  await a.groups.remove(group.id, c.identity.id);
+  await converge(a, b, c);
+  await settle(() => c.groups.get(group.id) === null, 'the group is out of Carol’s list');
+
+  const left = c.chats.conversation(group.id);
+  assert.ok(left.group, 'it is still a group conversation');
+  assert.equal(left.partner, null, 'and not a conversation with a person');
+  assert.equal(left.group.left, true);
+  assert.equal(left.group.isMember, false);
+  assert.equal(left.group.isAdmin, false);
+  assert.equal(left.group.name, 'Trip', 'named by the last epoch she held');
+  assert.equal(left.state, 'open', 'history is never a request');
+  assert.equal(said(c, group.id), 'while carol was here', 'what she read, she keeps');
+  assert.equal(c.chats.canWriteTo(group.id), false);
+  // And it is a group in the list as well, not a stranger with a hashed name.
+  const row = c.chats.snapshot().conversations.find((r) => r.key === group.id);
+  assert.ok(row?.group, 'the conversation list agrees');
+  close(a, b, c);
+});
+
+test('somebody with no prekey bundle cannot be offered a group', async () => {
+  // A group frame is ratcheted or it does not exist (§6.2): there is no sealed
+  // envelope for one, so the interface asks this before offering a name rather
+  // than after a refusal.
+  const [a, b] = await three();
+  const stranger = await createIdentity();
+  assert.equal(a.chats.canJoinGroup(b.identity.id), true);
+  assert.equal(a.chats.canJoinGroup(stranger.id), false, 'no bundle, no group');
+  assert.equal(a.chats.canJoinGroup(a.identity.id), false, 'and never ourselves');
+  await assert.rejects(() => a.groups.create({ name: 'Trip', members: [stranger.id] }), { code: 'chat.noDevice' });
+  close(a, b);
 });
 
 // ============================================================ storage, backup

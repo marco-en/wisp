@@ -6,14 +6,17 @@
 // serves their blobs, and takes orders from the scenario.
 //
 // window.__carol once published: { ready, id, author, posts: { grid, sensitive },
-// zoomHash, peers(), requested, reply(), rewisp(), quote(), dm(), dms() }.
+// zoomHash, peers(), requested, reply(), rewisp(), quote(), dm(), dms(),
+// groups(), said() }.
 //
-// She runs the messaging stack too — her own prekey bundle, her own sessions —
-// because the scenario needs a third person who both writes a real private
-// message and replicates everyone else's without being able to read one.
+// She runs the whole messaging stack — her own prekey bundle, her own sessions,
+// and the group service — because the scenario needs a third person who writes
+// a real private message, is a real member of a group made in the interface,
+// and replicates everyone else's frames without being able to read one.
 
 import { createIdentity } from '../../src/core/identity.js';
 import { Chats } from '../../src/core/chats.js';
+import { Groups } from '../../src/core/groups.js';
 import { Sessions } from '../../src/core/sessions.js';
 import { MemoryBackend } from '../../src/core/memory-backend.js';
 import { Store } from '../../src/core/store.js';
@@ -67,7 +70,8 @@ network.enableLocal();
 // Messaging, as the app has it: this device's own prekey bundle published in
 // its log, and the conversation service over both envelopes.
 const sessions = await new Sessions({ backend, store, identity }).open();
-const chats = await new Chats({ backend, store, blobs, identity, sessions }).open();
+const groups = await new Groups({ backend, store, identity, sessions }).open();
+const chats = await new Chats({ backend, store, blobs, identity, sessions, groups }).open();
 
 const publish = async (type, body) => (await store.publish(identity, type, body)).id;
 
@@ -103,5 +107,18 @@ window.__carol = {
       .flatMap((author) => store.entries(author))
       .filter((entry) => entry.msg.type === 'dm' || entry.msg.type === 'chat')
       .map((entry) => JSON.stringify(entry.msg)),
+  /**
+   * The groups this third person is in, as the interface would see them:
+   * [{ id, name, epoch, members }]. A group she was added to in the app's
+   * interface arrives here as an epoch over the pairwise session, with no
+   * public message naming it anywhere (docs/MESSAGING.md §6.2).
+   */
+  groups: () => groups.list().map(({ id, name, epoch, members }) => ({ id, name, epoch, members })),
+  /** What she can read in one conversation, group or person, oldest first. */
+  said: (id) =>
+    chats
+      .conversation(id)
+      .messages.map((m) => m.text)
+      .filter((text) => text !== null),
 };
 document.getElementById('out').textContent = `Carol ${identity.id} is online with ${store.size} messages.`;

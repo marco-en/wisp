@@ -110,6 +110,51 @@ export const messages = {
   'messages.forgetText':
     '这些消息会从本设备移除，本设备也不再读取它们。以棘轮帧送来的消息此后谁也读不到了：打开它的密钥在第一次使用时就已用尽。较早的封装消息仍留在它们所属的日志里——你的和对方的——因为只追加的日志无法遗忘。你的其他设备保留各自的副本。',
 
+  'groups.new': '新建群组',
+  'groups.newTitle': '新建群组',
+  'groups.newIntro':
+    '群组里的每个人都能读到其中说过的一切，也都能看到还有谁在里面。没有什么要发出去的：群组一建立，本设备就会以加密方式邀请你选的人。',
+  'groups.nameLabel': '群组名称',
+  'groups.create': '创建群组',
+  'groups.addTitle': '把人加入{name}',
+  'groups.addIntro': '新成员只能读到从现在起说的话，加入之前说过的都读不到：他们没有更早的任何密钥。',
+  'groups.addMember': '添加',
+  'groups.idToInvite': '要邀请的 ID',
+  'groups.nobodyToAdd': '暂时没有可添加的人。等某人的密钥到达本设备，他们就会出现在这里。',
+  'groups.noBundleNote': { other: '本设备知道的 {count} 人无法添加：他们的设备还没有发布逐条消息的密钥。' },
+  'groups.members': { other: '{count} 位成员' },
+  'groups.admin': '管理员',
+  'groups.you': '你',
+  'groups.youAreAdmin': '你是管理员',
+  'groups.memberActions': '对{name}的操作',
+  'groups.promote': '设为管理员',
+  'groups.removeMember': '从群组移除',
+  'groups.rename': '重命名群组',
+  'groups.renameTitle': '重命名这个群组',
+  'groups.renameIntro': '重命名会为群组换一轮密钥：新名字会和新的消息密钥一起送到每个成员那里。',
+  'groups.leave': '退出群组',
+  'groups.leaveTitle': '退出{name}？',
+  'groups.leaveText':
+    '其他人会知道，并在没有你的情况下换一轮密钥：此后说的话你读不到。你已经读过的内容会留在本设备上，直到你移除这个会话。',
+  'groups.leftNote': '你已不在这个群组里。读过的内容仍在；你离开之后说的话在本设备上读不到。',
+  'groups.mergedNote':
+    '有两个人在同一时刻改动了这个群组的成员。没有服务器为它们排序，所以两处改动按规则合并：移除优先于添加。请核对下面的成员列表。',
+  'groups.gapNote': { other: '这个群组里有人读过的 {count} 条消息还没有到达本设备。' },
+  'groups.rulesNote':
+    '任何成员都可以添加人；只有管理员能移除或提升。谁也不能撤销管理员身份：每个成员都用自己持有的成员名单来核对这些规则，所以没有服务器可以越过它们。',
+  'groups.epochNote': '成员代次 {n}，上次变动于 {date}。谁在群组里从不作为公开消息发出。',
+  'groups.delivered': { other: '· {count} 人已读' },
+  'groups.conversationEmpty': '这里还没有人说话。写下第一条消息。',
+  'groups.declinedNote': '你拒绝了这个群组。没有人被告知，也不会加载它的任何内容。',
+  'groups.requestNote': '一位你没有关注的人把你加进了{name}。在你接受之前，不会加载这个群组的任何内容。',
+  'groups.theySaid': '{name}：{text}',
+  'groups.gone': '本设备上没有这个群组。',
+  'groups.forgetTitle': '把这个群组从本设备移除？',
+  'groups.forgetText':
+    '这些消息会从本设备移除，本设备也不再读取它们。此后谁也读不到了：打开每条消息的密钥在第一次使用时就已用尽。你的其他设备保留各自的副本。',
+  'groups.forgetTextMember':
+    '先退出群组，让其他人在没有你的情况下换一轮密钥，然后把它的消息从本设备移除。此后谁也读不到了：打开每条消息的密钥在第一次使用时就已用尽。你的其他设备保留各自的副本。',
+
   'person.tabPosts': '消息',
   'person.tabReplies': '回复',
   'person.noPosts': '还没有消息。',
@@ -373,6 +418,7 @@ export const messages = {
   'devices.removeIntro':
     '它此前发过的内容会保留。从现在起它发的内容不再显示为你的。对不再使用、或者丢失和被盗的设备才这么做。',
   'devices.removed': '{name} 已移除。',
+  'devices.removedWithGroups': { other: '{name} 已移除，{count} 个群组已在没有它的情况下换用新密钥。' },
   'devices.couldNotRemove': '无法移除设备：{reason}',
   'devices.linkTitle': '关联到已有账号',
   'devices.linkIntro':

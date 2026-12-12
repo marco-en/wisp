@@ -112,6 +112,51 @@ export const messages = {
   'messages.forgetText':
     'メッセージはこの端末から削除され、以後この端末では読み取られません。ラチェットのフレームで届いたメッセージは、誰にも二度と読めません。開いた鍵は最初の一度で使い切られたからです。それ以前の封じられたメッセージは、それが属するログ（自分のものと相手のもの）に残ります。追記のみのログは忘れることができないからです。自分の他の端末はそれぞれの控えを保持します。',
 
+  'groups.new': '新しいグループ',
+  'groups.newTitle': '新しいグループ',
+  'groups.newIntro':
+    'グループにいる人は、そこで話されたことすべてを読めます。誰がいるかも互いに見えます。送るものはありません。選んだ相手には、グループができたその時点でこの端末から暗号化して招待が届きます。',
+  'groups.nameLabel': 'グループ名',
+  'groups.create': 'グループを作る',
+  'groups.addTitle': '{name} に人を追加',
+  'groups.addIntro': '新しいメンバーが読めるのはこれから話されることだけで、参加前の話は読めません。それ以前の鍵を持っていないからです。',
+  'groups.addMember': '追加',
+  'groups.idToInvite': '招待する ID',
+  'groups.nobodyToAdd': 'まだ追加できる人がいません。相手の鍵がこの端末に届くと、ここに現れます。',
+  'groups.noBundleNote': { other: 'この端末が知っている {count} 人は追加できません。その端末がメッセージごとの鍵をまだ公開していないからです。' },
+  'groups.members': { other: 'メンバー {count} 人' },
+  'groups.admin': '管理者',
+  'groups.you': 'あなた',
+  'groups.youAreAdmin': 'あなたは管理者です',
+  'groups.memberActions': '{name} への操作',
+  'groups.promote': '管理者にする',
+  'groups.removeMember': 'グループから外す',
+  'groups.rename': 'グループ名を変える',
+  'groups.renameTitle': 'このグループの名前を変える',
+  'groups.renameIntro': '名前を変えるとグループの鍵を更新します。新しい名前は新しいメッセージ鍵とともに各メンバーに届きます。',
+  'groups.leave': 'グループを抜ける',
+  'groups.leaveTitle': '{name} を抜けますか？',
+  'groups.leaveText':
+    '他のメンバーには伝わり、あなたを除いて鍵が更新されます。この後に話されることは読めません。すでに読んだ分は、この会話を削除するまでこの端末に残ります。',
+  'groups.leftNote': 'あなたはもうこのグループにいません。読んだ分はここにありますが、抜けたあとの話はこの端末では読めません。',
+  'groups.mergedNote':
+    '二人が同じ瞬間にこのグループのメンバーを変えました。順序をつけるサーバーがないため、二つの変更は規則で統合されました。除外が追加に優先します。下のメンバー一覧を確認してください。',
+  'groups.gapNote': { other: 'このグループの誰かが読んだメッセージ {count} 件が、まだこの端末に届いていません。' },
+  'groups.rulesNote':
+    'メンバーなら誰でも人を追加できます。外すことと管理者にすることができるのは管理者だけです。管理者の権限を取り上げることは誰にもできません。各メンバーが自分の持つメンバー構成に照らしてこれらの規則を確かめるので、それを覆せるサーバーは存在しません。',
+  'groups.epochNote': 'メンバー世代 {n}、最後の変更は {date}。誰がグループにいるかが公開のメッセージになることはありません。',
+  'groups.delivered': { other: '· {count} 人が既読' },
+  'groups.conversationEmpty': 'ここにはまだ何も書かれていません。最初のメッセージを書いてください。',
+  'groups.declinedNote': 'このグループを拒否しました。誰にも伝わらず、何も読み込みません。',
+  'groups.requestNote': 'フォローしていない人があなたを {name} に追加しました。承認するまで、このグループのものは何も読み込みません。',
+  'groups.theySaid': '{name}: {text}',
+  'groups.gone': 'このグループはこの端末にありません。',
+  'groups.forgetTitle': 'このグループをこの端末から削除しますか？',
+  'groups.forgetText':
+    'メッセージはこの端末から削除され、以後この端末では読み取られません。誰にも二度と読めません。各メッセージを開いた鍵は最初の一度で使い切られたからです。自分の他の端末はそれぞれの控えを保持します。',
+  'groups.forgetTextMember':
+    'まずグループを抜けて、他のメンバーがあなたを除いて鍵を更新できるようにしてから、このグループのメッセージをこの端末から削除します。誰にも二度と読めません。各メッセージを開いた鍵は最初の一度で使い切られたからです。自分の他の端末はそれぞれの控えを保持します。',
+
   'person.tabPosts': '投稿',
   'person.tabReplies': '返信',
   'person.noPosts': 'まだ投稿がありません。',
@@ -390,6 +435,7 @@ export const messages = {
   'devices.removeIntro':
     'これまでの投稿は残ります。これ以降この端末からの投稿は、あなたのものとして表示されません。もう使わない端末、なくした端末、盗まれた端末に対して行ってください。',
   'devices.removed': '{name} を削除しました。',
+  'devices.removedWithGroups': { other: '{name} を削除し、{count} 件のグループをその端末を除いて新しい鍵に更新しました。' },
   'devices.couldNotRemove': '端末を削除できませんでした: {reason}',
   'devices.linkTitle': '既存のアカウントにつなぐ',
   'devices.linkIntro':

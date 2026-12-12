@@ -6,7 +6,7 @@ import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import { isAuthorId, isMessageId } from '../core/feed.js';
 import { ServicesProvider, useServices } from './state/services.jsx';
 import { ViewsProvider, useViews } from './state/views.jsx';
-import { ChatsProvider } from './state/chats.jsx';
+import { ChatsProvider, useConversation } from './state/chats.jsx';
 import { RefsProvider } from './state/refs.jsx';
 import { ToastProvider } from './state/toast.jsx';
 import { AppShell } from './layout/AppShell.jsx';
@@ -15,6 +15,7 @@ import { EveryonePage } from './pages/EveryonePage.jsx';
 import { PeoplePage } from './pages/PeoplePage.jsx';
 import { MessagesPage } from './pages/MessagesPage.jsx';
 import { ConversationPage } from './pages/ConversationPage.jsx';
+import { GroupPage } from './pages/GroupPage.jsx';
 import { NetworkPage } from './pages/network/NetworkPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 import { PersonPage } from './pages/PersonPage.jsx';
@@ -68,11 +69,20 @@ function PersonRoute() {
   return <PersonPage key={id} author={id} />;
 }
 
-/** #/messages/<id>: a conversation with one person. A device's id redirects to its person. */
+/**
+ * #/messages/<id>: a conversation with one person, or a group.
+ *
+ * A group id has the shape of an author id — it is a SHA-256 too
+ * (docs/MESSAGING.md §6.2) — and belongs to no person, so which of the two
+ * screens this is cannot be read off the id. The conversation answers it: only
+ * a group has a `group`. A device's id still redirects to its person.
+ */
 function ConversationRoute() {
   const { id } = useParams();
   const views = useViews();
+  const conversation = useConversation(id);
   if (!isAuthorId(id)) return <Navigate to="/messages" replace />;
+  if (conversation.group) return <GroupPage key={id} id={id} />;
   if (views.personOf(id) !== id) return <Navigate to={`/messages/${views.personOf(id)}`} replace />;
   return <ConversationPage key={id} partner={id} />;
 }

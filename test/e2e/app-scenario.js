@@ -31,6 +31,14 @@ function ui(page) {
       })()`),
     go: (hash) => page.evaluate(`location.hash = ${js(hash)}`),
     text: (selector) => page.evaluate(`document.querySelector(${js(selector)})?.textContent ?? null`),
+    /**
+     * Whether a bubble with this text is anywhere in the open conversation.
+     * `side` is 'mine' or 'theirs'. A conversation holding several messages
+     * makes `querySelector('.dm.mine .dm-text')` the *first* of them, which is
+     * the wrong question once there is more than one.
+     */
+    saidExpr: (side, text) =>
+      `[...document.querySelectorAll('.dm.${side} .dm-text')].some((el) => el.textContent === ${js(text)})`,
     /** The post card whose text equals `text`, as a selector-friendly check. */
     postExpr: (text, inner = '') =>
       `[...document.querySelectorAll('.post')].find((p) => p.querySelector('.post-text')?.textContent === ${js(text)})${inner}`,
@@ -71,7 +79,7 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
   const appUrl = (profile) =>
     `${base}/?profile=${profile}&lang=en&trackers=${encodeURIComponent(trackerUrl)}`;
 
-  let alice, alice2, alicePhone, bob, carol, daveUi, aliceId, bobId;
+  let alice, alice2, alicePhone, bob, carol, daveUi, aliceId, bobId, groupId;
   try {
     await step('alice creates a profile and posts', async () => {
       alice = ui(await chrome.openPage(appUrl('alice')));
@@ -977,6 +985,147 @@ export async function runAppScenario({ chrome, base, trackerUrl, screenshotDir =
       await alice2.page.waitFor(`!document.querySelector('.request-banner')`, { message: 'accepted' });
       await alice2.go('#/messages');
       await alice2.page.waitFor(`!document.querySelector('.requests')`, { message: 'no requests left' });
+    });
+
+    // Group chat (docs/MESSAGING.md §4.5, §6.2, §6.3), through the interface.
+    // Three members: Alice and Bob in the app, Carol running the same core code
+    // without it. What this proves is the part only the real app can show — a
+    // group made, distributed, read, renamed and re-keyed from the screen, with
+    // nothing public naming it anywhere.
+    await step('alice makes a group, and everyone in it can talk', async () => {
+      const carolId = await carol.evaluate('window.__carol.id');
+      await alice2.page.bringToFront();
+      await alice2.go('#/messages');
+      await alice2.page.waitFor(`document.querySelector('.new-group')`, { message: 'the New group button' });
+      await alice2.click('.new-group');
+      await alice2.page.waitFor(`document.querySelector('.new-group-dialog input[name=group-name]')`, { message: 'the new group dialog' });
+      await alice2.fill('.new-group-dialog input[name=group-name]', 'Saturday');
+      // Bob and Carol have both published prekey bundles, so both are offered:
+      // a group frame is ratcheted or it does not exist.
+      await alice2.page.waitFor(
+        `document.querySelectorAll('.new-group-dialog .candidate[data-id="' + ${js(bobId)} + '"], .new-group-dialog .candidate[data-id="' + ${js(carolId)} + '"]').length === 2`,
+        { message: 'bob and carol both offered' },
+      );
+      await alice2.click(`.new-group-dialog .candidate[data-id="${bobId}"]`);
+      await alice2.click(`.new-group-dialog .candidate[data-id="${carolId}"]`);
+      await alice2.click('.new-group-dialog .new-group-create');
+      await alice2.page.waitFor(`document.querySelector('.group-page .group-name')?.textContent === 'Saturday'`, {
+        message: 'the group conversation page',
+      });
+      groupId = (await alice2.page.evaluate(`document.querySelector('.group-page')?.dataset.group`)) ?? null;
+      assert.ok(groupId, 'the group has an id');
+      // Three members, and Alice is its first admin (§6.2).
+      await alice2.page.waitFor(`document.querySelectorAll('.group-members .group-member').length === 3`, { message: 'three members listed' });
+      assert.ok(
+        await alice2.page.evaluate(
+          `document.querySelector('.group-member[data-id="' + ${js(aliceId)} + '"] .admin-chip') !== null`,
+        ),
+        'the creator is the first admin',
+      );
+
+      await alice2.fill('.dm-composer textarea', 'Six at the usual place?');
+      await alice2.click('.dm-composer .send');
+      await alice2.page.waitFor(`document.querySelector('.dm.mine .dm-text')?.textContent === ${js('Six at the usual place?')}`, {
+        message: "alice's own group message",
+      });
+      await shot(alice2.page, '17-group');
+
+      // The invitation is the epoch itself, over the pairwise sessions: Carol
+      // is in the group without any public message having named it.
+      await carol.waitFor(`window.__carol.groups().length === 1`, { message: 'carol was invited', timeout: 20_000 });
+      const carolGroups = JSON.parse(await carol.evaluate('JSON.stringify(window.__carol.groups())'));
+      assert.equal(carolGroups[0].name, 'Saturday');
+      assert.equal(carolGroups[0].members.length, 3);
+      await carol.waitFor(`window.__carol.said(${js(groupId)}).join() === ${js('Six at the usual place?')}`, {
+        message: 'carol reads the group',
+        timeout: 20_000,
+      });
+    });
+
+    await step('bob reads the group in his own list and answers it', async () => {
+      await bob.page.bringToFront();
+      await bob.go('#/messages');
+      await bob.page.waitFor(`document.querySelector('.conversation.group[data-group="' + ${js(groupId)} + '"]')`, {
+        message: 'the group in bob’s list',
+        timeout: 20_000,
+      });
+      // A group he was invited to by someone he follows is open, not a request.
+      assert.equal(await bob.page.evaluate(`!!document.querySelector('.requests')`), false, 'not a request');
+      await bob.click(`.conversation.group[data-group="${groupId}"]`);
+      await bob.page.waitFor(`document.querySelector('.dm.theirs .dm-text')?.textContent === ${js('Six at the usual place?')}`, {
+        message: "alice's message, decrypted at bob",
+      });
+      // A bubble in a group says who wrote it: a line on its own would not.
+      await bob.page.waitFor(`document.querySelector('.dm.theirs .dm-author')?.textContent === 'Alice'`, { message: 'the sender is named' });
+
+      await bob.fill('.dm-composer textarea', 'Works for me.');
+      await bob.click('.dm-composer .send');
+      await bob.page.waitFor(`document.querySelector('.dm.mine .dm-text')?.textContent === ${js('Works for me.')}`, {
+        message: "bob's answer in the group",
+      });
+
+      // Back at Alice: his answer, and her own message now read by somebody —
+      // which comes out of the clock his frame carried, with no receipt sent.
+      await alice2.page.bringToFront();
+      await alice2.page.waitFor(`document.querySelector('.dm.theirs .dm-text')?.textContent === ${js('Works for me.')}`, {
+        message: "bob's answer at alice",
+        timeout: 20_000,
+      });
+      await alice2.page.waitFor(`document.querySelector('.dm.mine .dm-delivered') !== null`, { message: 'delivery out of the clocks' });
+    });
+
+    await step('a stranger replicating the group cannot tell it from a 1:1', async () => {
+      // Bob holds Carol's log and every frame in it, and nothing in a group
+      // frame says which group, or that it is a group at all (§15): one key
+      // entry and a payload, exactly as a 1:1 frame has.
+      const frames = JSON.parse(await carol.evaluate('JSON.stringify(window.__carol.dms())'));
+      const bodies = frames.map((msg) => JSON.parse(msg)).filter((msg) => msg.type === 'chat');
+      assert.ok(bodies.length > 0);
+      for (const msg of bodies) {
+        assert.deepEqual(Object.keys(msg.body).sort(), ['c', 'k'], 'nothing but k and c');
+        assert.ok(!JSON.stringify(msg.body).includes(groupId), 'no frame names the group');
+      }
+      assert.ok(!JSON.stringify(frames).includes('usual place'), 'and no plaintext anywhere in them');
+    });
+
+    await step('renaming re-keys the group, and removing a member locks them out', async () => {
+      await alice2.page.bringToFront();
+      await alice2.click('.group-menu');
+      await alice2.page.waitFor(`document.querySelector('.rename')`, { message: 'the rename item' });
+      await alice2.click('.rename');
+      await alice2.page.waitFor(`document.querySelector('.rename-group-dialog input[name=group-name]')`, { message: 'the rename dialog' });
+      await alice2.fill('.rename-group-dialog input[name=group-name]', 'Saturday evening');
+      await alice2.click('.rename-group-dialog .rename-group-submit');
+      await alice2.page.waitFor(`document.querySelector('.group-page .group-name')?.textContent === 'Saturday evening'`, {
+        message: 'the new name',
+      });
+      // A rename is a membership-neutral change that still has to reach
+      // everyone, and an epoch is the only thing that does.
+      await carol.waitFor(`window.__carol.groups()[0]?.name === 'Saturday evening'`, { message: 'carol gets the new name', timeout: 20_000 });
+
+      // Only an admin may remove, and Alice is one.
+      const carolId = await carol.evaluate('window.__carol.id');
+      await alice2.click(`.group-member[data-id="${carolId}"] .member-menu`);
+      await alice2.page.waitFor(`document.querySelector('.remove-member')`, { message: 'the remove item' });
+      await alice2.click('.remove-member');
+      await alice2.page.waitFor(`document.querySelectorAll('.group-members .group-member').length === 2`, { message: 'two members left' });
+
+      // Carol is told, with no chain key in the frame: the group goes from her
+      // list, and what she already read she keeps (§6.2, §20).
+      await carol.waitFor(`window.__carol.groups().length === 0`, { message: 'the group leaves carol’s list', timeout: 20_000 });
+      await alice2.fill('.dm-composer textarea', 'Just the two of us now.');
+      await alice2.click('.dm-composer .send');
+      // A conversation holds several bubbles by now, so these ask whether the
+      // line is anywhere in it rather than whether it is the first one.
+      await alice2.page.waitFor(alice2.saidExpr('mine', 'Just the two of us now.'), { message: 'the frame after the removal' });
+      await bob.page.bringToFront();
+      await bob.page.waitFor(bob.saidExpr('theirs', 'Just the two of us now.'), {
+        message: 'bob still reads the group',
+        timeout: 20_000,
+      });
+      const carolSaid = JSON.parse(await carol.evaluate(`JSON.stringify(window.__carol.said(${js(groupId)}))`));
+      assert.ok(carolSaid.includes('Six at the usual place?'), 'what she read, she keeps');
+      assert.ok(!carolSaid.includes('Just the two of us now.'), 'and nothing from the epoch she has no chain in');
     });
 
     await step('a conversation can be removed from this device', async () => {

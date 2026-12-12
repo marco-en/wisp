@@ -109,7 +109,7 @@ export function ConversationPage({ partner }) {
           <div ref={end} />
         </CardContent>
       </Card>
-      <ChatComposer partner={partner} disabled={!canWrite} />
+      <ChatComposer target={partner} disabled={!canWrite} />
     </Stack>
   );
 }

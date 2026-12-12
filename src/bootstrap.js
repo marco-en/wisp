@@ -153,7 +153,10 @@ export async function bootstrap(params = new URLSearchParams(location.search)) {
     trackerBook.start();
   }
   const rooms = new Rooms({ network, swarm, store, me: identity.id, enabled: settings.rooms }).start();
-  const devices = createDeviceService({ backend, store, identity, network });
+  // Removing a device rolls every group epoch and drops the sessions with it
+  // (docs/MESSAGING.md §12), so the device service is given the messaging
+  // state that removal has to touch.
+  const devices = createDeviceService({ backend, store, identity, network, sessions, groups });
   // Conversations (docs/MESSAGING.md): opening the DMs already here, then
   // following the store. The people we talk to are asked for from every peer
   // but get no room of their own, so the trackers learn nothing from it.

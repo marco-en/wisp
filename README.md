@@ -90,7 +90,22 @@ releases, as threads did, so that no client met a message it would reject; a con
 with a client too old to ratchet falls back to the sealed box of stage A and says that it
 has. Because a message key is spent on first use, a conversation's history is now local
 plaintext and the only copy, so a backup carries conversations and their pictures too.
-Next: group chat (MESSAGING.md stage C) and blocking.
+**Group chat** is done as well ([MESSAGING.md](docs/MESSAGING.md) stage C): a group is
+made from the Messages section, which lists groups and people together. Underneath, a
+group is sender keys per epoch — an epoch is a generation of the membership, and in it
+each device holds one sender chain handed out once over the pairwise sessions above, so a
+frame is encrypted once however many members there are and a group of sixty costs what a
+one-to-one costs. The membership lives only in the conversation's encrypted state, so who
+is in a group is never a public message, and a frame names no group at all: a stranger
+replicating one cannot tell it from a one-to-one. A member holding everyone's keys still
+cannot write as anyone else, because every frame is a message in its sender's own signed
+log. Order, who has read what, and whether a message somebody read has not arrived all
+come out of one vector clock each frame carries, so there are no read receipts to send and
+no timing to leak by sending them — and the screens say all three, along with when a
+concurrent membership change had to be settled by rule rather than agreed.
+
+Next: taking chat off the public log (MESSAGING.md stage C's other half, which has
+decisions to make first) and blocking.
 
 | Module | Purpose |
 |--------|---------|
@@ -109,6 +124,9 @@ Next: group chat (MESSAGING.md stage C) and blocking.
 | [src/core/views.js](src/core/views.js) | Derived state per person (all their devices): profiles, follows, followers, likes, rewisps, threads, feeds |
 | [src/core/chat.js](src/core/chat.js) | What a direct message carries: the sealed payload, padding, who it counts as being from, encrypted attachments |
 | [src/core/chats.js](src/core/chats.js) | Conversations: opening each `dm` and `chat` frame once and keeping what opens, history, unread and request state, which envelope to send in |
+| [src/core/epochs.js](src/core/epochs.js) | A group's membership as its members keep it: epochs, who may add, remove and promote, and merging two changes made at once |
+| [src/core/groups.js](src/core/groups.js) | Groups: making and changing one, distributing a sender chain per epoch over the pairwise sessions, sealing and opening a group frame |
+| [src/core/causal.js](src/core/causal.js) | Order, delivery and gaps in a group, out of the vector clock every frame carries |
 | [src/core/ratchet.js](src/core/ratchet.js) | X3DH and the Double Ratchet: the handshake, root and chain keys, encrypted headers, lookup tags, skipped keys |
 | [src/core/sessions.js](src/core/sessions.js) | This device's messaging keys and prekey bundle, the sessions it holds, which devices a message is addressed to, sealing and opening a frame |
 | [src/core/idb-backend.js](src/core/idb-backend.js) | IndexedDB persistence (browser) |
@@ -129,10 +147,10 @@ Next: group chat (MESSAGING.md stage C) and blocking.
 |------|---------|
 | [src/ui/Root.jsx](src/ui/Root.jsx), [src/ui/theme.js](src/ui/theme.js), [src/ui/styles.js](src/ui/styles.js) | Material UI theme (light/dark as CSS variables, follows the system or the toggle) and the style cache per writing direction (right-to-left mirroring) |
 | [src/ui/i18n/](src/ui/i18n/) | The interface's language: which one to show and remembering it, the message catalogues (one lazy chunk per language), plurals and placeholders, dates and sizes, error codes from `core`/`net` |
-| [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/messages`, `#/messages/<id>` (one conversation), `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
+| [src/ui/App.jsx](src/ui/App.jsx) | Providers and hash routes: `#/home`, `#/everyone`, `#/people`, `#/messages`, `#/messages/<id>` (one conversation, with a person or a group), `#/network`, `#/me`, `#/u/<id>`, `#/p/<author>/<id>` (a post and its thread) |
 | [src/ui/layout/](src/ui/layout/) | App bar, side navigation (wide screens), bottom navigation (phones); `NAV_ITEMS` lists the sections |
 | [src/ui/state/](src/ui/state/) | Hooks over the services: `useServices`, `useViews` (derived data), `useNetworkState`, `usePublish`, `useToast`, `useWantAuthor` (ask for a log a placeholder is waiting for), `useEntry`/`useName`/`useSeedFromLink` (a wisp that came in a link), `useChats`/`useConversation` (conversations) and `useAttachmentUrl` (fetch and decrypt a DM's picture), `useEmitterVersion` (any core emitter → re-render), `usePersistentState` |
-| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like/share buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), sharing a link to a wisp, profile form, devices and linking, backup and restore, avatars, follow and message buttons, message bubbles and the conversation box, status dots, copy/code boxes |
+| [src/ui/components/](src/ui/components/) | Shared pieces: post card and its reply/rewisp/like/share buttons, feed and post lists, quote cards and placeholders, composer (posts, replies and quotes, in a card or a dialog), sharing a link to a wisp, profile form, devices and linking, backup and restore, avatars, follow and message buttons, message bubbles and the conversation box, groups (making one, who is in it, adding, renaming, leaving), status dots, copy/code boxes |
 | [src/ui/pages/](src/ui/pages/) | One component per section; the network section is split into cards |
 
 To add a section: write a page in `src/ui/pages/`, add a `<Route>` in `App.jsx` and an

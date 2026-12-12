@@ -425,6 +425,29 @@ export class Sessions extends Emitter {
     this.#dirty.add(state.id);
   }
 
+  /**
+   * Drop every session with one device log, so the next message addressed to
+   * it starts a handshake instead of continuing a chain. What removing a
+   * device of our own needs (§12): those sessions are ours, and keeping them
+   * would mean going on encrypting to a device that is no longer part of this
+   * identity. Nothing is sent — the removal is already a message in the root
+   * log, and the other side learns of it from there.
+   *
+   * @returns {Promise<number>} sessions dropped.
+   */
+  async forget(remote) {
+    const ids = [...(this.#byRemote.get(remote) ?? [])];
+    if (!ids.length) return 0;
+    this.#byRemote.delete(remote);
+    for (const id of ids) {
+      this.#sessions.delete(id);
+      this.#windows.delete(id);
+      this.#dirty.delete(id);
+    }
+    await this.#backend.deleteChatSessions(ids);
+    return ids.length;
+  }
+
   /** Write every session that changed. Called after each frame, sent or read. */
   async persist() {
     const records = [...this.#dirty].map((id) => this.#sessions.get(id)).filter(Boolean);

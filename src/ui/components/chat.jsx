@@ -7,6 +7,7 @@
 // to look at until the bytes come, exactly as in a post.
 
 import { useRef, useState } from 'react';
+import { Link as RouterLink } from 'react-router';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -23,6 +24,7 @@ import SendIcon from '@mui/icons-material/Send';
 import { CHAT_LIMITS, encryptImage } from '../../core/chat.js';
 import { randomId } from '../../core/encoding.js';
 import { useServices } from '../state/services.jsx';
+import { useViews } from '../state/views.jsx';
 import { useAttachmentUrl } from '../state/chats.jsx';
 import { useToast } from '../state/toast.jsx';
 import { useNearScreen, thumbUrl } from '../state/media.js';
@@ -33,18 +35,31 @@ import { useI18n, useT } from '../i18n/index.jsx';
 import { chatMessage, imageMessage } from '../i18n/errors.js';
 import { prepareImage } from '../lib/images.js';
 import { splitLinks } from '../lib/format.js';
+import { ShortId } from './people.jsx';
 
 const COUNTER_FROM = 500;
 
-/** One message: a bubble on the right if we wrote it, on the left if we did not. */
-export function MessageBubble({ message }) {
-  const { fmt } = useI18n();
+/**
+ * One message: a bubble on the right if we wrote it, on the left if we did not.
+ *
+ * `inGroup` adds the two things a group needs and a 1:1 does not (§6.3): who
+ * wrote it, because a bubble on the left could be any of sixty people, and how
+ * many other member devices have read ours — a count rather than a tick, and
+ * one that comes out of the clocks the frames carry, never out of a receipt.
+ */
+export function MessageBubble({ message, inGroup = false }) {
+  const { t, fmt } = useI18n();
+  const views = useViews();
   const now = useNow();
   const mine = message.outgoing;
+  const name = inGroup && !mine ? views.nameOf(message.partner) : null;
   return (
     <Box
       className={mine ? 'dm mine' : 'dm theirs'}
       data-id={message.id}
+      // Only in a group, where `partner` is who wrote it. In a 1:1 it is the
+      // other person whichever way the message went, which this would misname.
+      {...(inGroup ? { 'data-from': message.partner } : {})}
       sx={{ display: 'flex', justifyContent: mine ? 'flex-end' : 'flex-start', mt: 0.75 }}
     >
       <Box
@@ -60,6 +75,17 @@ export function MessageBubble({ message }) {
           color: mine ? 'primary.contrastText' : 'text.primary',
         }}
       >
+        {inGroup && !mine && (
+          <Typography
+            component={RouterLink}
+            to={`/u/${message.partner}`}
+            variant="caption"
+            className="dm-author"
+            sx={{ display: 'block', fontWeight: 700, color: 'text.secondary', textDecoration: 'none', mb: 0.25 }}
+          >
+            {name || <ShortId id={message.partner} />}
+          </Typography>
+        )}
         {message.text && (
           <Typography className="dm-text" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
             {splitLinks(message.text).map((part, i) =>
@@ -81,6 +107,11 @@ export function MessageBubble({ message }) {
           sx={{ display: 'block', mt: 0.25, textAlign: 'end', opacity: 0.7 }}
         >
           {fmt.timeAgo(Math.min(message.ts, message.receivedAt), now)}
+          {inGroup && mine && message.delivered > 0 && (
+            <Box component="span" className="dm-delivered" sx={{ ml: 0.75 }}>
+              {t('groups.delivered', { count: message.delivered })}
+            </Box>
+          )}
         </Typography>
       </Box>
     </Box>
@@ -151,12 +182,17 @@ function Attachment({ image, load }) {
  * preparation as a post's (DESIGN.md §4.2) — resized and stripped of their
  * metadata on this device — and are then encrypted, one key each, before
  * anything is stored or sent.
+ *
+ * `target` is a person or a group id: which of the two it is decides where the
+ * keys come from, and that decision belongs to the service (chats.js `send`),
+ * not here. The draft is kept per target, so a half-written line survives a
+ * reload and does not follow you into another conversation.
  */
-export function ChatComposer({ partner, disabled = false }) {
+export function ChatComposer({ target, disabled = false }) {
   const { t, fmt } = useI18n();
   const { chats } = useServices();
   const toast = useToast();
-  const draftKey = `dm:${partner}`;
+  const draftKey = `dm:${target}`;
   const draft = draftImages(draftKey);
   const [text, setText] = usePersistentState(`draft:${draftKey}`, '');
   const items = useDraftImages(draftKey);
@@ -199,7 +235,7 @@ export function ChatComposer({ partner, disabled = false }) {
       const attached = draft.get();
       const images = [];
       for (const item of attached) images.push(await encryptImage(item.prepared, item.alt));
-      await chats.send(partner, { text, images });
+      await chats.send(target, { text, images });
       setText('');
       draft.clear();
     } catch (err) {

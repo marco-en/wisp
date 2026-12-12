@@ -111,6 +111,60 @@ export const messages = {
   'messages.forgetText':
     'Los mensajes se quitan de este dispositivo, que deja de leerlos. Un mensaje que llegó en una trama con ratchet no podrá volver a leerse nunca, por nadie: la clave que lo abrió se gastó al usarla una vez. Los mensajes sellados más antiguos se quedan en los registros a los que pertenecen —el tuyo y el suyo— porque un registro que solo crece no puede olvidar. Tus otros dispositivos conservan sus propias copias.',
 
+  'groups.new': 'Nuevo grupo',
+  'groups.newTitle': 'Nuevo grupo',
+  'groups.newIntro':
+    'Todos los del grupo pueden leer todo lo que se dice en él, y todos ven quién más está. No hay nada que enviar: a las personas que elijas las invita este dispositivo, cifrado, en cuanto el grupo existe.',
+  'groups.nameLabel': 'Nombre del grupo',
+  'groups.create': 'Crear el grupo',
+  'groups.addTitle': 'Añadir personas a {name}',
+  'groups.addIntro':
+    'Los nuevos miembros leen lo que se diga a partir de ahora, y nada de lo dicho antes de entrar: no tienen ninguna de las claves anteriores.',
+  'groups.addMember': 'Añadir',
+  'groups.idToInvite': 'ID para invitar',
+  'groups.nobodyToAdd': 'Todavía no hay a quién añadir. Las personas aparecen aquí cuando sus claves llegan a este dispositivo.',
+  'groups.noBundleNote': {
+    one: '{count} persona que este dispositivo conoce no se puede añadir: sus dispositivos aún no han publicado claves por mensaje.',
+    other: '{count} personas que este dispositivo conoce no se pueden añadir: sus dispositivos aún no han publicado claves por mensaje.',
+  },
+  'groups.members': { one: '{count} miembro', other: '{count} miembros' },
+  'groups.admin': 'Admin',
+  'groups.you': 'Tú',
+  'groups.youAreAdmin': 'eres admin',
+  'groups.memberActions': 'Acciones para {name}',
+  'groups.promote': 'Hacer admin',
+  'groups.removeMember': 'Quitar del grupo',
+  'groups.rename': 'Cambiar el nombre',
+  'groups.renameTitle': 'Cambiar el nombre de este grupo',
+  'groups.renameIntro':
+    'Cambiar el nombre renueva las claves del grupo: el nombre nuevo llega a cada miembro junto con claves de mensaje nuevas.',
+  'groups.leave': 'Salir del grupo',
+  'groups.leaveTitle': '¿Salir de {name}?',
+  'groups.leaveText':
+    'A los demás se les avisa y renuevan las claves sin ti: no podrás leer lo que se diga después. Lo que ya has leído se queda en este dispositivo hasta que quites la conversación.',
+  'groups.leftNote':
+    'Ya no estás en este grupo. Lo que leíste sigue aquí; lo que se haya dicho después de tu salida no se puede leer en este dispositivo.',
+  'groups.mergedNote':
+    'Dos personas cambiaron a la vez quién está en este grupo. No hay servidor que los ponga en orden, así que los dos cambios se fusionaron por regla: las bajas ganan a las altas. Revisa la lista de miembros de abajo.',
+  'groups.gapNote': {
+    one: '{count} mensaje que alguien de este grupo ha leído aún no ha llegado a este dispositivo.',
+    other: '{count} mensajes que alguien de este grupo ha leído aún no han llegado a este dispositivo.',
+  },
+  'groups.rulesNote':
+    'Cualquier miembro puede añadir a alguien; solo un admin puede quitar o ascender. Nadie puede retirar el rol de admin: cada miembro comprueba estas reglas contra la composición que tiene, así que no hay servidor que las pueda saltar.',
+  'groups.epochNote': 'Generación de miembros {n}, cambiada el {date}. Quién está en un grupo nunca es un mensaje público.',
+  'groups.delivered': { one: '· leído por {count}', other: '· leído por {count}' },
+  'groups.conversationEmpty': 'Aquí todavía no se ha dicho nada. Escribe el primer mensaje.',
+  'groups.declinedNote': 'Rechazaste este grupo. No se avisó a nadie y no se carga nada de él.',
+  'groups.requestNote': 'Alguien a quien no sigues te añadió a {name}. No se carga nada de este grupo hasta que aceptes.',
+  'groups.theySaid': '{name}: {text}',
+  'groups.gone': 'Este grupo no está en este dispositivo.',
+  'groups.forgetTitle': '¿Quitar este grupo de este dispositivo?',
+  'groups.forgetText':
+    'Los mensajes se quitan de este dispositivo, que deja de leerlos. No podrán volver a leerse nunca, por nadie: cada clave que abrió uno se gastó al usarla una vez. Tus otros dispositivos conservan sus propias copias.',
+  'groups.forgetTextMember':
+    'Primero sales del grupo, para que los demás renueven las claves sin ti, y luego sus mensajes se quitan de este dispositivo. No podrán volver a leerse nunca, por nadie: cada clave que abrió uno se gastó al usarla una vez. Tus otros dispositivos conservan sus propias copias.',
+
   'person.tabPosts': 'Mensajes',
   'person.tabReplies': 'Respuestas',
   'person.noPosts': 'Aún no hay mensajes.',
@@ -400,6 +454,10 @@ export const messages = {
   'devices.removeIntro':
     'Lo que ha publicado hasta ahora se queda. Lo que publique de aquí en adelante ya no aparecerá como tuyo. Hazlo con un dispositivo que ya no uses, o que se haya perdido o te hayan robado.',
   'devices.removed': '{name} fue quitado.',
+  'devices.removedWithGroups': {
+    one: '{name} fue quitado, y {count} grupo recibió claves nuevas sin él.',
+    other: '{name} fue quitado, y {count} grupos recibieron claves nuevas sin él.',
+  },
   'devices.couldNotRemove': 'No se pudo quitar el dispositivo: {reason}',
   'devices.linkTitle': 'Vincular a una cuenta existente',
   'devices.linkIntro':

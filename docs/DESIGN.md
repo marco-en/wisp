@@ -957,6 +957,19 @@ follow 100 and the set is already ~2 300 logs.
     still carries the warning. One consequence: a spent key makes its ciphertext
     unreadable to everyone, so a conversation's plaintext is the only copy, and the backup
     carries it (§3.1).
+  - **Group chat** is [MESSAGING.md](MESSAGING.md) stage C, and the group half of it is
+    built. A group is **sender keys per epoch**: an epoch is a membership generation that
+    lives only in the conversation's encrypted state — who is in a group is never a public
+    message — and in it each member device holds one sender chain, distributed once over
+    the pairwise sessions above. A frame is encrypted once under a message key from its
+    sender's own chain, so a group of sixty costs what a 1:1 costs, and it is the **same
+    `chat` envelope with a shorter header**, which is why groups needed no new message type
+    and no release of their own. Sender keys do not grant impersonation here, because every
+    frame is still a message in its sender's own signed log. Order, delivery and gaps come
+    out of a vector clock each frame carries and out of nothing else: there are no delivery
+    receipts to send and no metadata to leak by sending them. What is **not** built is the
+    other half, strands and conversation rooms: a group frame is still a message in the
+    public log, so the volume metadata above applies to it too.
 - **Backup**: PBKDF2-SHA256 (600k iterations) + AES-256-GCM over the whole file (§3.1).
 - **Peer handshake**: unauthenticated in v1 (stored data is self-authenticating). Later: a signed challenge in `hello` bound to the DTLS fingerprints.
 - Ed25519/X25519 support is checked at startup; the app refuses to run without it.
@@ -964,7 +977,7 @@ follow 100 and the set is already ~2 300 logs.
 ## 9. Storage
 
 - **IndexedDB**, not localStorage (≈5 MB, strings only, blocks the page).
-- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere); since schema v4, `strands` (per-conversation logs, kept out of `messages` so that nothing deriving state from the logs this device replicates can see one — docs/MESSAGING.md §3.2), empty until the stage that writes it; since schema v5, `chatSessions` (one ratchet session per pair of devices, with its skipped keys — docs/MESSAGING.md §9), written with strict durability, because a session the browser forgot after sending is one whose chain the other side has moved past.
+- Object stores: `messages` (key = message id, index on author) and `meta` (keys, settings, last backup, block list, room priorities); since schema v2, `blobs` (image bytes by hash) and `blobMeta` (`{ hash, bytes, lastUsed }`, the only part read at startup); since schema v3, `chatMessages` (the plaintext of the DMs this device has opened, §8), with the meta keys `chatScan` (how far each log has been read) and `chatState` (what was read, accepted or declined, which is local and published nowhere); since schema v4, `strands` (per-conversation logs, kept out of `messages` so that nothing deriving state from the logs this device replicates can see one — docs/MESSAGING.md §3.2), empty until the stage that writes it; since schema v5, `chatSessions` (one ratchet session per pair of devices, with its skipped keys — docs/MESSAGING.md §9), written with strict durability, because a session the browser forgot after sending is one whose chain the other side has moved past; since schema v6, `chats` (one record per group: its current epoch, the one it replaced, who proposed it and who invited us) and `groupChains` (one sender chain per group, epoch and device — docs/MESSAGING.md §4.5), also strict, and separate from each other because they have opposite lifetimes and opposite rules: a group record belongs in a backup and a chain must never be in one.
 - **Images** (`src/core/blobs.js`): every put is checked against its hash. Your own images and those of people you follow are kept for good, and so are those of posts you rewisped or quoted (§4.3); the rest are a cache of 100 MB, least recently used out first.
 - In-memory index loaded at startup for fast views; quotas and pruning later.
 - `navigator.storage.persist()` to reduce eviction.
@@ -1050,7 +1063,14 @@ English is bundled; the other six are **lazy `import()` chunks** (~9 KB gzipped 
   it.** Pairing hands over the logs, not the conversations; a backup is how history moves
   today (MESSAGING.md §12).
 - A DM is a message in its sender's log, so everyone replicating them stores it and can
-  see that *some* private message was sent, when, and roughly how big.
+  see that *some* private message was sent, when, and roughly how big. **A group frame is
+  the same**, and tells an observer no more: a frame names no group and holds one key entry
+  whatever the group's size, so a replicating stranger cannot tell a group frame from a 1:1
+  frame, let alone who else is in it (MESSAGING.md §15).
+- **Two members of a group can disagree about who is in it.** There is no server to put
+  two membership changes in order, so concurrent ones are merged by a rule — removals win
+  over additions — and the group says when that happened. MLS exists to fix this and needs
+  a delivery service we do not have (MESSAGING.md §6.2, §20).
 - IPs are visible to peers by default (inherent to WebRTC). Relay-only mode hides them (§5), but needs a relay of one's own, and the trackers still see the IP and which rooms it joins.
 - WebRTC gathers candidates on every local interface, so a peer can learn the real IP of someone behind a VPN. Relay-only mode is the fix.
 - A shared wisp never gets a preview card in a chat app: those scrapers run no JavaScript, and no server holds the post (§4.4).
@@ -1089,7 +1109,10 @@ Milestones:
    conversations); **DMs done** (§8 and [MESSAGING.md](MESSAGING.md) stage A:
    conversations, message requests, encrypted attachments, history, the Messages section),
    and **forward secret** (MESSAGING.md stage B: device prekeys, X3DH, the Double Ratchet,
-   both releases). The block list and MESSAGING.md's stage C (groups) are still open.
+   both releases). **Group chat is done too** (MESSAGING.md stage C: epochs, sender chains,
+   causal order, and the group screens), ahead of milestone 12. The block list is still
+   open, and so is the other half of stage C — strands and conversation rooms, which is
+   what would take chat off the public log.
 5. Per-author rooms with connection and room budgets (done, ahead of 4); social-distance replication.
 6. Hardening: authenticated handshake, rate limits, EBT. Relay settings (own TURN, relay-only) done (§5).
 7. Images: release 1 (accept, store, transfer, display, viewer) done; release 2, the composer (client-side resizing, alt text, sensitive toggle, §4.2), done. Own images are in the backup (§3.1); encrypted DM images come with the DM screen.
@@ -1099,8 +1122,13 @@ Milestones:
 11. Links to wisps (§4.4): the share affordance and seeded links that render with no network
     at all, done. Path routing and an indexable seed are the open decision below; the
     publish-to-web export and a QR code are not built.
-12. Messaging ([MESSAGING.md](MESSAGING.md)): stage A done (§8). Stage B, forward
-    secrecy, and stage C, group chat, are designed and not built.
+12. Messaging ([MESSAGING.md](MESSAGING.md)): stage A done (§8), stage B — forward
+    secrecy — done in both releases, and stage C's **group chat** done: epochs, sender
+    chains, causal order, delivery and gaps out of the clocks, and the group screens. The
+    rest of stage C, **strands and conversation rooms**, is designed and not built, and
+    three things have to be decided before it can be (MESSAGING.md §21): whether chat moves
+    off the public log at all, where a 1:1's `convoSecret` comes from when it has no shared
+    symmetric secret, and how two conversations with one peer share the `chat` channel.
 13. Later: notifications ("replies to you"), PWA/offline.
 
 ## 14. Open decisions

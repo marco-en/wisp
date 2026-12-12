@@ -182,8 +182,18 @@ function RemoveDeviceDialog({ device, onClose }) {
   const remove = async () => {
     setBusy(true);
     try {
-      await devices.remove(device.key);
-      toast(t('devices.removed', { name: device.name }), 'success');
+      // Removal is three things, not one (docs/MESSAGING.md §12): the `device`
+      // message, a new epoch for every group this identity is in, and the
+      // sessions with that device dropped. The toast says so when there were
+      // groups to re-key, because "it also re-keyed four conversations" is not
+      // a detail to leave silent.
+      const done = await devices.remove(device.key);
+      toast(
+        done?.groups
+          ? t('devices.removedWithGroups', { name: device.name, count: done.groups })
+          : t('devices.removed', { name: device.name }),
+        'success',
+      );
     } catch (err) {
       toast(reasonOf(t, err, 'devices.couldNotRemove'), 'error');
     }

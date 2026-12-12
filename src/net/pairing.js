@@ -373,8 +373,16 @@ export async function meet({ network, code, role, pair, signal, timeout = PAIRIN
   });
 }
 
-/** Devices of the identity of one browser profile, as the interface uses them. */
-export function createDeviceService({ backend, store, identity, network }) {
+/**
+ * Devices of the identity of one browser profile, as the interface uses them.
+ *
+ * `sessions` and `groups` are the messaging state a removal has to touch
+ * (docs/MESSAGING.md §12): a device removed from an identity keeps whatever
+ * keys it already holds, so what removal can do is make sure nothing *new*
+ * reaches it. Without them `remove` is what it was before groups existed — the
+ * `device` message and nothing else.
+ */
+export function createDeviceService({ backend, store, identity, network, sessions = null, groups = null }) {
   return {
     /**
      * New device: create this device's key and a code to show. `done`
@@ -410,11 +418,39 @@ export function createDeviceService({ backend, store, identity, network }) {
       return meet({ network, code: normalized, role: 'main', signal, pair: (channel) => pairAsMain(channel, { identity, store, name }) });
     },
 
-    /** Main device: stop counting a device's messages after the last one this browser holds. */
+    /**
+     * Main device: stop counting a device's messages after the last one this
+     * browser holds, and take it out of everything that would still carry a
+     * message to it (docs/MESSAGING.md §12).
+     *
+     * Three steps, in this order, because each depends on the one before:
+     *
+     *   1. the `device` message, which is what makes the device removed — and
+     *      what makes `bundlesOf` stop offering its prekeys, so steps 2 and 3
+     *      address the devices that are left rather than all of them;
+     *   2. every group epoch rolls, with new sender chains for the members
+     *      that remain. The removed device holds the current epoch's chains
+     *      and nothing can take those back, so what a roll does is stop it
+     *      reading what follows — post-compromise security applied to a device
+     *      that is no longer part of us;
+     *   3. the pairwise sessions with it are dropped, so a later message to
+     *      that identity's own devices starts a handshake instead of
+     *      continuing a chain the removed device could follow.
+     *
+     * A device removed while offline cannot be made to forget anything, and
+     * the window is until the removal reaches the others (§12). This closes
+     * what is closeable and the interface says which part that was.
+     *
+     * @returns {Promise<null | { name, groups, sessions }>} null if there was
+     *   nothing to remove.
+     */
     async remove(key) {
       const device = linkDevices(store).device(key);
-      if (!identity.isRoot || device?.root !== identity.id || !device.active) return;
+      if (!identity.isRoot || device?.root !== identity.id || !device.active) return null;
       await store.publish(identity, 'device', { key, name: device.name, active: false, upTo: store.latest(key)?.seq ?? 0 });
+      const rolled = (await groups?.rekeyAll()) ?? 0;
+      const dropped = (await sessions?.forget(key)) ?? 0;
+      return { name: device.name, groups: rolled, sessions: dropped };
     },
   };
 }

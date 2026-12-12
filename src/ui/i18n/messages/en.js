@@ -125,6 +125,57 @@ export const messages = {
   'messages.forgetText':
     'The messages are removed from this device, which stops reading them. A message that arrived in a ratcheted frame can never be read again, by anyone: the key that opened it was spent on first use. Older sealed messages stay in the logs they belong to — yours and theirs — because an append-only log cannot forget. Other devices of yours keep their own copies.',
 
+  // ----------------------------------------------------------------- groups
+  'groups.new': 'New group',
+  'groups.newTitle': 'New group',
+  'groups.newIntro':
+    'Everyone in a group can read everything said in it, and everyone sees who else is in it. There is nothing to send out: the people you choose are invited by this device, encrypted, the moment the group exists.',
+  'groups.nameLabel': 'Group name',
+  'groups.create': 'Create group',
+  'groups.addTitle': 'Add people to {name}',
+  'groups.addIntro': 'New members read what is said from now on, and nothing said before they joined: they hold none of the earlier keys.',
+  'groups.addMember': 'Add',
+  'groups.idToInvite': 'ID to invite',
+  'groups.nobodyToAdd': 'Nobody to add yet. People appear here once their keys have reached this device.',
+  'groups.noBundleNote': {
+    one: '{count} person this device knows of cannot be added: their devices have published no per-message keys yet.',
+    other: '{count} people this device knows of cannot be added: their devices have published no per-message keys yet.',
+  },
+  'groups.members': { one: '{count} member', other: '{count} members' },
+  'groups.admin': 'Admin',
+  'groups.you': 'You',
+  'groups.youAreAdmin': 'you are an admin',
+  'groups.memberActions': 'Actions for {name}',
+  'groups.promote': 'Make an admin',
+  'groups.removeMember': 'Remove from the group',
+  'groups.rename': 'Rename group',
+  'groups.renameTitle': 'Rename this group',
+  'groups.renameIntro': 'Renaming re-keys the group, so the new name reaches every member along with new message keys.',
+  'groups.leave': 'Leave group',
+  'groups.leaveTitle': 'Leave {name}?',
+  'groups.leaveText':
+    'The others are told, and they re-key without you: you will not be able to read what is said after this. What you have already read stays on this device until you remove the conversation.',
+  'groups.leftNote': 'You are no longer in this group. What you read is still here; anything said after you left cannot be read on this device.',
+  'groups.mergedNote':
+    'Two people changed who is in this group at the same moment. There is no server to put them in order, so the two changes were merged by rule: removals win over additions. Check the list of members below.',
+  'groups.gapNote': {
+    one: '{count} message somebody in this group has read has not reached this device yet.',
+    other: '{count} messages somebody in this group has read have not reached this device yet.',
+  },
+  'groups.rulesNote': 'Any member can add somebody; only an admin can remove or promote one. Nobody can take admin away: every member checks these rules against the membership it holds, so there is no server to overrule them.',
+  'groups.epochNote': 'Membership generation {n}, last changed {date}. Who is in a group is never a public message.',
+  'groups.delivered': { one: '· read by {count}', other: '· read by {count}' },
+  'groups.conversationEmpty': 'Nothing said here yet. Write the first message.',
+  'groups.declinedNote': 'You declined this group. Nobody was told, and nothing of it is loaded.',
+  'groups.requestNote': 'Someone you don’t follow added you to {name}. Nothing of this group is loaded until you accept.',
+  'groups.theySaid': '{name}: {text}',
+  'groups.gone': 'This group is not on this device.',
+  'groups.forgetTitle': 'Remove this group from this device?',
+  'groups.forgetText':
+    'The messages are removed from this device, which stops reading them. They can never be read again, by anyone: each key that opened one was spent on first use. Other devices of yours keep their own copies.',
+  'groups.forgetTextMember':
+    'You leave the group first, so the others re-key without you, and then its messages are removed from this device. They can never be read again, by anyone: each key that opened one was spent on first use. Other devices of yours keep their own copies.',
+
   // ----------------------------------------------------------------- person
   'person.tabPosts': 'Posts',
   'person.tabReplies': 'Replies',
@@ -419,6 +470,12 @@ export const messages = {
   'devices.removeIntro':
     'What it posted so far stays. Anything it posts from now on won’t show as yours. Do this for a device you no longer use, or one that was lost or stolen.',
   'devices.removed': '{name} was removed.',
+  // Removing a device rolls every group epoch and drops the sessions with it
+  // (docs/MESSAGING.md §12). It is work the person should know happened.
+  'devices.removedWithGroups': {
+    one: '{name} was removed, and {count} group was given new keys without it.',
+    other: '{name} was removed, and {count} groups were given new keys without it.',
+  },
   'devices.couldNotRemove': 'Could not remove the device: {reason}',
   'devices.linkTitle': 'Link to an existing account',
   'devices.linkIntro':

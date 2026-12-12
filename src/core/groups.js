@@ -143,6 +143,19 @@ export class Groups extends Emitter {
     return group && !group.left ? this.#viewOf(group) : null;
   }
 
+  /**
+   * One group **including one we have left**, or null for an id that is not a
+   * group at all. What a removal or a departure leaves behind is the history
+   * (§6.2, §20), and something has to say that those messages were a group's:
+   * without this the conversation they belong to reads as a 1:1 with a group
+   * id for a partner. `get` stays the narrower question — a group we are in —
+   * because that is what deciding whether to write to it asks.
+   */
+  view(id) {
+    const group = this.#groups.get(id);
+    return group ? this.#viewOf(group) : null;
+  }
+
   /** True if this id names a group we are in: what tells a group conversation from a 1:1. */
   has(id) {
     return Boolean(this.#groups.get(id)?.left === false);
@@ -177,8 +190,12 @@ export class Groups extends Emitter {
       // A concurrent change was merged by the rule of §6.2 rather than agreed:
       // the interface says so instead of hiding it.
       merged: group.merged,
-      isAdmin: isAdmin(epoch, this.#identity.id),
-      isMember: isMember(epoch, this.#identity.id),
+      // A group we have left, or were removed from. Its history is still ours
+      // and its next frame is not: `isMember` is the question the interface
+      // asks before offering a composer, so it answers for both at once.
+      left: group.left,
+      isAdmin: !group.left && isAdmin(epoch, this.#identity.id),
+      isMember: !group.left && isMember(epoch, this.#identity.id),
       joinedAt: group.joinedAt,
     });
   }
@@ -273,13 +290,44 @@ export class Groups extends Emitter {
    * `sameMembership` recognises, so neither proposal has to win and no merge is
    * involved. Called from `seal` when `epochDue` says so.
    */
-  async #roll(id) {
+  async #roll(id, { refresh = false } = {}) {
     const group = this.#groups.get(id);
-    if (!group || group.left || !isMember(group.epoch, this.#identity.id)) return;
-    const epoch = nextEpoch(group.epoch, {});
+    if (!group || group.left || !isMember(group.epoch, this.#identity.id)) return false;
+    // `refresh` replaces our own member record with what the store says now,
+    // which is how a device of ours that has been removed leaves the epoch as
+    // well as losing the keys. `nextEpoch` replaces the record for a root it
+    // already holds, so to every other member this is a change they are
+    // allowed to adopt and not an add (epochs.js `authorize`).
+    //
+    // A record with no devices in it is not a member record at all (epochs.js),
+    // so if the store cannot currently name one device of ours the roll goes
+    // ahead without the refresh: re-keying is the part that matters, and an
+    // epoch nobody would accept is worse than a stale device id in one.
+    const mine = refresh ? this.#memberRecord(this.#identity.id) : null;
+    const epoch = nextEpoch(group.epoch, mine?.devices.length ? { add: [mine] } : {});
     this.#checkFits(epoch);
     await this.#announce(group, epoch);
     await this.#flush();
+    return true;
+  }
+
+  /**
+   * Roll every group this device is in, with our own member record read from
+   * the store again. This is what removing a device of our own has to do
+   * (§12): the removed device holds this epoch's sender chains, and only a new
+   * epoch takes them away from it — rolling is the post-compromise security
+   * epochs exist for, applied to a device that is no longer part of us.
+   *
+   * Refreshing the record is the other half: the removed device's id would
+   * otherwise stay in the membership, holding a clock index for a device
+   * nothing will ever be addressed to again.
+   *
+   * @returns {Promise<number>} groups rolled.
+   */
+  async rekeyAll() {
+    let rolled = 0;
+    for (const id of [...this.#groups.keys()]) if (await this.#roll(id, { refresh: true })) rolled++;
+    return rolled;
   }
 
   /**

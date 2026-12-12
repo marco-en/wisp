@@ -1,31 +1,49 @@
 # Wisp — Messaging: DMs and group chat
 
-Status: **stage A built · stage B built · stage C: group chat built, strands proposed** ·
-2026-12-10
+Status: **stage A built · stage B built · stage C: group chat built and usable, strands
+proposed** · 2026-12-12
 
-Stage C is **half built, and the half matters**: group chat works, and chat has not moved
-off the public log. A group is sender keys per epoch — an epoch is a membership generation
-in [src/core/epochs.js](../src/core/epochs.js), each member device holds one sender chain
-distributed once per epoch over the pairwise sessions of stage B, and a frame is encrypted
-once under a message key from the sender's own chain, so a group of sixty costs what a 1:1
-costs. [src/core/groups.js](../src/core/groups.js) is the service over both (membership,
-distribution, reading), [src/core/causal.js](../src/core/causal.js) turns the clock every
-frame carries into order, delivery and gaps, and [src/core/chats.js](../src/core/chats.js)
-shows groups and people in one conversation list. Two stores at schema v6, `chats` and
-`groupChains`, and no change to the envelope or the backup format: a group header is
-shorter than a 1:1's and fits the range release 1 has validated since it shipped, so a
-release-1 client replicates group frames exactly as it replicates everything else it
-cannot read. Tests: `test/stage-c.test.js`, and a browser test taking a group through a
-real IndexedDB and back.
+Stage C is **half built, and the half matters**: group chat works, end to end and through
+the interface, and chat has not moved off the public log. A group is sender keys per epoch
+— an epoch is a membership generation in [src/core/epochs.js](../src/core/epochs.js), each
+member device holds one sender chain distributed once per epoch over the pairwise sessions
+of stage B, and a frame is encrypted once under a message key from the sender's own chain,
+so a group of sixty costs what a 1:1 costs. [src/core/groups.js](../src/core/groups.js) is
+the service over both (membership, distribution, reading),
+[src/core/causal.js](../src/core/causal.js) turns the clock every frame carries into order,
+delivery and gaps, and [src/core/chats.js](../src/core/chats.js) shows groups and people in
+one conversation list. Two stores at schema v6, `chats` and `groupChains`, and no change to
+the envelope or the backup format: a group header is shorter than a 1:1's and fits the
+range release 1 has validated since it shipped, so a release-1 client replicates group
+frames exactly as it replicates everything else it cannot read. Tests:
+`test/stage-c.test.js`, a browser test taking a group through a real IndexedDB and back,
+and four group steps of `test/e2e/app-scenario.js`.
+
+The **interface** is built (§14): a group is made from the Messages section, which lists
+groups and people together; a group conversation names who wrote each frame, counts who has
+read ours, says when a frame somebody read has not arrived and when a concurrent change was
+merged by rule; and a members card shows the epoch, the admins, and the actions this
+device's own epoch allows. [src/ui/components/groups.jsx](../src/ui/components/groups.jsx)
+and [src/ui/pages/GroupPage.jsx](../src/ui/pages/GroupPage.jsx), with every string in the
+seven catalogues. Two things the interface needed from below it and now have: a group we
+have left is still a group (`Groups#view`), where before its history would have keyed a
+conversation nothing claimed; and removing a device of our own rolls every group epoch and
+drops the sessions with it, which is §12's last unbuilt line.
 
 What is **not** built is the other half of §2's stage C row: **strands** (§3.2) and
 **conversation rooms** (§7), which is what would take chat off the public log. So a group
 frame is still a `chat` message in its sender's own log, replicated to everyone who
 replicates that log, and §15's third column and §20's "only members carry a frame" are not
 yet true. The envelope does not care which log a frame sits in (§3.3), which is why these
-could be separated; §20 lists what that costs in the meantime. No interface is built for
-groups either: `Groups` and the group half of `Chats` are there, with the errors in all
-seven catalogues, and nothing in `src/ui` calls them yet.
+could be separated; §20 lists what that costs in the meantime. Two things have to be
+decided before they can be built, and neither is an implementation detail: §21's first open
+decision is still open (whether chat moves off the public log at all, and what it costs to
+lose a stranger's store-and-forward), and §7's `roomKey` is derived from a `convoSecret`
+this document never defines — a group has one in its epoch, a 1:1 has no shared symmetric
+secret at all, so giving a 1:1 a room means giving it a conversation key of its own and
+making it a two-member group in all but name. §7's last bullet leaves a third question to
+stage C as well: how two conversations with the same peer share one `chat` channel, when
+scope is supposed to come from the channel rather than from a field in the frame.
 
 Stage B release 2 (§18) is the ratchet itself, and it is what a private message now goes
 through: every device publishes a `prekeys` bundle in its own log, a session is established
@@ -865,8 +883,19 @@ publish `prekeys` in its own log and does establish its own sessions, so it can 
 receive at once; handing over `chats` and `chatMessages` is not built, so a newly paired
 device starts with the history it can read from the logs — stage A's sealed `dm`s — and
 nothing of what was ratcheted before it existed. A restore from backup is the way to move
-history today. Rolling epochs and re-handshaking on device removal is also not built; it
-needs the group machinery of §4.5.
+history today.
+
+*As built in stage C*, **removal does the three things §12 asks of it**, in the order each
+one depends on: the `device` message, which is what makes the device removed and what makes
+`bundlesOf` stop offering its prekeys; then `Groups#rekeyAll`, a new epoch for every group
+this identity is in, with our own member record read from the store again — the roll is what
+stops the removed device reading what follows, and refreshing the record is what takes its
+id out of the membership, so it stops holding a clock index for a device nothing will be
+addressed to again; then `Sessions#forget`, so a later message to our own devices starts a
+handshake rather than continuing a chain the removed device could follow. The interface
+reports it rather than leaving it silent (§12): the Devices card says how many groups were
+re-keyed. A device removed while offline still cannot be made to forget anything, and the
+window is still until the removal reaches the others.
 
 ## 13. Verification, and when keys change
 
@@ -928,6 +957,45 @@ send into a fork, are not built.
   and `legacy` are what the screen reads, so the interface never has to know about X3DH.
 - Group screens show members with their short ids, who may add and remove, when the epoch
   last changed, and any merged concurrent change (§6.2 here).
+
+  *As built in stage C*, and the shape of it is worth recording, because four of these are
+  things a server-based messenger does not have to say:
+
+  - **One list.** A conversation is keyed by a person's root id or by a group id, which
+    have the same shape because both are hashes (§6.2), so the Messages section needed no
+    second list, no second unread count and no second read mark. A row differs in three
+    details: a group mark instead of an initial, a member count instead of a short id, and
+    a preview that says who spoke — a line on its own tells you nothing in a group of
+    twelve. One route serves both screens, and which one you get is decided by whether the
+    conversation has a group, since the id cannot say.
+  - **Who wrote it, and who has read it.** A bubble in a group names its sender, and our
+    own bubbles carry a count of the other member devices that have acknowledged them —
+    a count rather than a tick, because that is what a group needs, and one that comes out
+    of the clocks the frames carry with no receipt ever sent (§6.3).
+  - **A gap is a fact.** A clock naming a frame this device does not hold says exactly
+    that, so the conversation says how many messages somebody has read and we have not,
+    instead of showing a history with holes in it. It is also what makes `catchUp` run
+    (§4.5), which is the only repair there is for a chain that never arrived.
+  - **A merge is reported, not hidden.** When two members changed the membership at one
+    epoch number, the group says the two changes were settled by rule — removals winning
+    over adds — and points at the member list, because the result may be what neither
+    member asked for (§6.2, §20).
+  - **The rules are this device's reading of its own epoch.** The members card says who may
+    add, who may remove and promote, and that nobody may demote, and the actions it offers
+    follow `isAdmin` on the epoch *we* hold. They are not a permission system: every other
+    member checks the same rules against its own epoch before adopting what we propose
+    (epochs.js `authorize`), and the service refuses the same things again with the codes
+    §14's last bullet requires.
+  - **Who cannot be in a group, and why.** A group frame is ratcheted or it does not exist,
+    so somebody whose devices have published no prekey bundle cannot be a member at all
+    (`Chats#canJoinGroup`). The picker counts them and says so rather than leaving them
+    out, because "where is Carol?" deserves an answer.
+  - **A group we have left keeps its history and loses its composer**, and says which: what
+    we read, we keep, and the next frame is not ours to read (§6.2, §20).
+
+  Not built in the interface: nothing offers to make a group from a person's page (the way
+  in is the Messages section), and there is no retention setting, because retention is not
+  built for a 1:1 either (§10).
 - **The §10 boundary holds**: `src/core/` and `src/net/` stay free of the interface, so
   failures carry a `code` and `params` beside an English `message` — a `ChatError`
   alongside `ImageError`, `BackupError`, `PairingError` — and the interface translates by
@@ -1190,7 +1258,11 @@ For stages B and C:
   member and it being thrown away; a frame labelled with another group's id refused by both
   groups; a frame unreadable a second time, by this device or by a restart. Plus
   multi-device, a restart bringing chains back out of storage, a backup carrying membership
-  and history and no chain, and every refusal by code.*
+  and history and no chain, and every refusal by code. Three more came with the interface,
+  because each is something it depends on: a group we have left staying a group rather than
+  becoming a conversation with a hashed name for a partner; `canJoinGroup` answering for
+  somebody who has published no bundle; and removing a device rolling every group, taking
+  that device out of the membership and dropping the sessions with it (§12).*
 - `strands`: a strand validated like a log and absent from `store.authors()`, from
   `clock()`, and from every name, count and feed `views` derives; a strand without a valid
   proof refused; strand ids never appearing in a global `hello`.
@@ -1216,8 +1288,18 @@ For stages B and C:
   a new one.* *Stage C adds the group half of that browser test — an epoch and a sender
   chain through `structuredClone` and back, the history with them, the chain carrying on
   rather than starting again, and a rename still rolling the epoch after both browsers
-  reopened. The three-browser group scenario of this bullet is not built, because it is an
-  end-to-end test of an interface that does not exist yet.*
+  reopened. **And the three-browser group of this bullet now exists**, in four steps of
+  `test/e2e/app-scenario.js` through the real interface: a group of three made from the
+  Messages section (two members in the app, the third running the same core code without
+  it), the invitation arriving as an epoch over the pairwise sessions with no public message
+  naming the group anywhere, the second member finding it in their own list — not as a
+  request, because the inviter is someone they follow — reading it with the sender named and
+  answering it, delivery appearing on the first member's own bubble out of the clocks alone,
+  every replicated frame holding nothing but `k` and `c` and naming no group, a rename
+  reaching the third member, and a removal that locks them out of the next epoch while
+  leaving them everything they had already read. What the bullet still does not have is an
+  offline member receiving on return and an attachment a non-member cannot fetch: both are
+  about the conversation rooms of §7, which are not built.*
 
 ## 20. Known limits
 
@@ -1288,12 +1370,51 @@ For stages B and C:
   them has written 2000, not when the group has. It is an undercount in the safe direction
   for key material and the unsafe one for §17's promise.*
 
+*And the interface adds two of its own:*
+
+- ***A group cannot be started from a person's page.** The way into a group is the Messages
+  section; the Message button on somebody's page still only opens a 1:1. Nothing about that
+  is structural — it is one more entry point — but a person looking at Carol and wanting to
+  put her in a group with Bob has to go somewhere else to do it.*
+- ***The screen can only show the epoch this device holds.** Who is in a group is encrypted
+  state, so a member somebody else added a moment ago is not in the list until the frame
+  carrying that epoch arrives, and the screen has no way to say "there may be more". That
+  is the honest consequence of §6.2 and not a bug, but it does mean two members can be
+  looking at two different member lists and neither is wrong.*
+
 ## 21. Open decisions
 
 - **§3's fork, taken early or late.** The recommendation is public log for stage A,
   strands for stage C. Going to strands immediately costs the free store-and-forward of
   stage A and delays DMs; staying in the public log for good makes private traffic a
   permanent public record of its own volume.
+
+  ***Still open, and now the one thing blocking the rest of stage C.*** *Building the
+  groups half showed three things it needs decided first, and none of them is an
+  implementation detail:*
+
+  - *`convoSecret`, which §7 derives `roomKey` from, is never defined. A **group** has one
+    to hand — every member holds the epoch, so any canonical function of the group id and
+    the epoch gives all of them the same secret and rotates it on every membership change,
+    which is exactly what §7 wants. A **1:1 has no shared symmetric secret at all**: the
+    ratchet's root keys are per pair of **devices** and they move, so two people on three
+    devices each have nine of them and no two agree. Giving a 1:1 a room therefore means
+    giving it a conversation key of its own, distributed over the pairwise sessions — which
+    is to say making every 1:1 a two-member group. That may well be the right answer, and
+    it is a decision about the shape of the system rather than a line of code.*
+  - *Multiplexing, which §7's last bullet already left to stage C. Scope is supposed to
+    come from the channel — a frame is readable only by a member because it travels under
+    the room key — so two conversations with the same peer either need two channels (and
+    `chat` is one negotiated id, fixed on both sides since release 1) or a conversation id
+    inside the encrypted frame, which gives the scope back to a field. Either way the
+    `chave`/`cwant`/`cmsgs` frames as built assume one conversation per channel.*
+  - *What the trade is actually worth. §3.2's table says only members relay, and §20 says
+    that is not yet a trade anyone has made. For a **group** it costs almost nothing: every
+    other member is a relay. For a **1:1 it costs the thing this architecture is shortest
+    of** — a stranger who carries your frame while both of you are offline. The groups half
+    is the half where strands are nearly free, which suggests they could land for groups
+    first and for 1:1 never, or only behind a setting; that is a third thing to decide, and
+    §15's third column would then be true of a group and not of a conversation.*
 - ~~**Whether non-members may relay encrypted chat blobs** (§8 here).~~ *Settled for
   stage A: they may, because a blob is ciphertext whose hash lives only in a sealed
   payload, so relaying one teaches a stranger nothing (§8). The spam question stays open
@@ -1305,7 +1426,10 @@ For stages B and C:
   is that the choice is cheap to change: it is one line of `authorize`, every member checks
   it for itself against the epoch it holds, and a client that decided differently would
   simply refuse epochs its neighbours adopt, which is a worse failure than either rule. So
-  it has to be decided once, for everyone, before groups ship.*
+  it has to be decided once, for everyone, before groups ship.* ***And the interface now
+  ships it***, *which moves the deadline: the members card tells every member they may add
+  somebody, so a later change to admins-only would be a visible promise withdrawn and not
+  only a line of `authorize`.*
 - ~~**Private follows** (§6, "not built yet") are a *prerequisite* for stage A.~~ *Built
   as `Rooms#converse`, for conversations only: the other person's logs are wanted from
   every peer and their room is never joined. The general "private follow" setting of §6

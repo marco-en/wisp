@@ -111,6 +111,61 @@ export const messages = {
   'messages.forgetText':
     'I messaggi vengono rimossi da questo dispositivo, che smette di leggerli. Un messaggio arrivato in un frame col ratchet non potrà più essere letto da nessuno: la chiave che l’ha aperto è stata spesa al primo uso. I vecchi messaggi sigillati restano nei registri a cui appartengono — il tuo e il suo — perché un registro ad aggiunta sola non può dimenticare. Gli altri tuoi dispositivi conservano le loro copie.',
 
+  'groups.new': 'Nuovo gruppo',
+  'groups.newTitle': 'Nuovo gruppo',
+  'groups.newIntro':
+    'Chi è in un gruppo può leggere tutto quello che vi si dice, e tutti vedono chi altro c’è. Non c’è nulla da mandare: le persone che scegli vengono invitate da questo dispositivo, in forma cifrata, appena il gruppo esiste.',
+  'groups.nameLabel': 'Nome del gruppo',
+  'groups.create': 'Crea il gruppo',
+  'groups.addTitle': 'Aggiungi persone a {name}',
+  'groups.addIntro':
+    'I nuovi membri leggono quello che si dice da ora in poi, e nulla di quello detto prima che entrassero: non hanno nessuna delle chiavi precedenti.',
+  'groups.addMember': 'Aggiungi',
+  'groups.idToInvite': 'ID da invitare',
+  'groups.nobodyToAdd': 'Ancora nessuno da aggiungere. Le persone compaiono qui appena le loro chiavi arrivano su questo dispositivo.',
+  'groups.noBundleNote': {
+    one: '{count} persona che questo dispositivo conosce non può essere aggiunta: i suoi dispositivi non hanno ancora pubblicato chiavi per messaggio.',
+    other:
+      '{count} persone che questo dispositivo conosce non possono essere aggiunte: i loro dispositivi non hanno ancora pubblicato chiavi per messaggio.',
+  },
+  'groups.members': { one: '{count} membro', other: '{count} membri' },
+  'groups.admin': 'Admin',
+  'groups.you': 'Tu',
+  'groups.youAreAdmin': 'sei admin',
+  'groups.memberActions': 'Azioni per {name}',
+  'groups.promote': 'Rendi admin',
+  'groups.removeMember': 'Rimuovi dal gruppo',
+  'groups.rename': 'Rinomina il gruppo',
+  'groups.renameTitle': 'Rinomina questo gruppo',
+  'groups.renameIntro':
+    'Rinominare rinnova le chiavi del gruppo: il nome nuovo raggiunge ogni membro insieme a nuove chiavi di messaggio.',
+  'groups.leave': 'Esci dal gruppo',
+  'groups.leaveTitle': 'Uscire da {name}?',
+  'groups.leaveText':
+    'Gli altri lo vengono a sapere e rinnovano le chiavi senza di te: non potrai leggere quello che verrà detto dopo. Quello che hai già letto resta su questo dispositivo finché non rimuovi la conversazione.',
+  'groups.leftNote':
+    'Non fai più parte di questo gruppo. Quello che hai letto è ancora qui; quello detto dopo che ne sei uscito non può essere letto su questo dispositivo.',
+  'groups.mergedNote':
+    'Due persone hanno cambiato nello stesso momento chi è in questo gruppo. Non c’è un server che li metta in ordine, quindi i due cambiamenti sono stati uniti per regola: le rimozioni vincono sulle aggiunte. Controlla l’elenco dei membri qui sotto.',
+  'groups.gapNote': {
+    one: '{count} messaggio che qualcuno di questo gruppo ha letto non è ancora arrivato su questo dispositivo.',
+    other: '{count} messaggi che qualcuno di questo gruppo ha letto non sono ancora arrivati su questo dispositivo.',
+  },
+  'groups.rulesNote':
+    'Qualsiasi membro può aggiungere qualcuno; solo un admin può rimuovere o promuovere. Nessuno può togliere il ruolo di admin: ogni membro verifica queste regole sulla composizione che detiene, quindi non c’è nessun server che possa scavalcarle.',
+  'groups.epochNote': 'Generazione di appartenenza {n}, cambiata il {date}. Chi è in un gruppo non è mai un messaggio pubblico.',
+  'groups.delivered': { one: '· letto da {count}', other: '· letto da {count}' },
+  'groups.conversationEmpty': 'Qui non è stato ancora detto nulla. Scrivi il primo messaggio.',
+  'groups.declinedNote': 'Hai rifiutato questo gruppo. Nessuno è stato avvisato e non ne viene caricato nulla.',
+  'groups.requestNote': 'Una persona che non segui ti ha aggiunto a {name}. Nulla di questo gruppo viene caricato prima che accetti.',
+  'groups.theySaid': '{name}: {text}',
+  'groups.gone': 'Questo gruppo non è su questo dispositivo.',
+  'groups.forgetTitle': 'Rimuovere questo gruppo da questo dispositivo?',
+  'groups.forgetText':
+    'I messaggi vengono rimossi da questo dispositivo, che smette di leggerli. Non potranno più essere letti da nessuno: ogni chiave che ne ha aperto uno è stata spesa al primo uso. Gli altri tuoi dispositivi conservano le loro copie.',
+  'groups.forgetTextMember':
+    'Prima esci dal gruppo, così gli altri rinnovano le chiavi senza di te, poi i suoi messaggi vengono rimossi da questo dispositivo. Non potranno più essere letti da nessuno: ogni chiave che ne ha aperto uno è stata spesa al primo uso. Gli altri tuoi dispositivi conservano le loro copie.',
+
   'person.tabPosts': 'Messaggi',
   'person.tabReplies': 'Risposte',
   'person.noPosts': 'Nessun messaggio per ora.',
@@ -400,6 +455,10 @@ export const messages = {
   'devices.removeIntro':
     'Ciò che ha pubblicato finora resta. Quello che pubblicherà da ora in poi non comparirà più come tuo. Fallo per un dispositivo che non usi più, o che è stato perso o rubato.',
   'devices.removed': '{name} è stato rimosso.',
+  'devices.removedWithGroups': {
+    one: '{name} è stato rimosso, e {count} gruppo ha ricevuto chiavi nuove senza di lui.',
+    other: '{name} è stato rimosso, e {count} gruppi hanno ricevuto chiavi nuove senza di lui.',
+  },
   'devices.couldNotRemove': 'Non è stato possibile rimuovere il dispositivo: {reason}',
   'devices.linkTitle': 'Collega a un account esistente',
   'devices.linkIntro':

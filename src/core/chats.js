@@ -246,7 +246,10 @@ export class Chats extends Emitter {
     const follows = followsOf(this.#store, this.#identity.id);
     const conversations = [];
     for (const [key, messages] of byKey) {
-      const group = this.#groups?.get(key) ?? null;
+      // `view` and not `get`: a group we have left keeps its history (§6.2),
+      // and that history is still a group's. Read through `get` it would come
+      // out as a conversation with a person whose id is the group's.
+      const group = this.#groups?.view(key) ?? null;
       conversations.push(group ? this.#groupConversation(group, messages, follows) : this.#directConversation(key, messages, follows));
     }
     conversations.sort((a, b) => startOf(b) - startOf(a));
@@ -309,10 +312,14 @@ export class Chats extends Emitter {
     };
   }
 
-  /** One conversation, or an empty one for a person never written to. */
+  /** One conversation, or an empty one for a person or group never written in. */
   conversation(key) {
     const held = this.snapshot().conversations.find((c) => c.key === key);
     if (held) return held;
+    // A group nothing was ever said in, that we have since left: it is not in
+    // the snapshot, because neither a message nor `list()` puts it there.
+    const group = this.#groups?.view(key);
+    if (group) return this.#groupConversation(group, [], followsOf(this.#store, this.#identity.id));
     return {
       key,
       partner: key,
@@ -372,9 +379,21 @@ export class Chats extends Emitter {
    * Either is enough, and which one is used is #envelopeFor's answer.
    */
   canWriteTo(target) {
-    const group = this.#groups?.get(target);
+    const group = this.#groups?.view(target);
     if (group) return group.isMember;
     return this.#envelopeFor(target) === 'ratchet' || Boolean(encKeyOf(this.#store, target));
+  }
+
+  /**
+   * Whether somebody could be in a group with us. A group frame is ratcheted
+   * or it does not exist — there is no sealed envelope for one (§6.2) — so
+   * this asks for a usable prekey bundle and nothing less, which is also what
+   * `Groups` refuses a member for (`chat.noDevice`). The interface asks it
+   * before offering a name rather than after a refusal.
+   */
+  canJoinGroup(person) {
+    if (!this.#groups || person === this.#identity.id) return false;
+    return Boolean(this.#sessions?.canReach(person));
   }
 
   /** 'ratchet' if the next message to `partner` can be a frame, else 'sealed'. */
@@ -623,6 +642,9 @@ export class Chats extends Emitter {
   #groupStateOf(group, follows) {
     if (this.#declined.has(group.id)) return 'declined';
     if (this.#accepted.has(group.id)) return 'open';
+    // A group we have left is history, and history is never a request: there
+    // is nothing left to accept or decline about it.
+    if (group.left) return 'open';
     if (!group.invitedBy) return 'open'; // we created it
     return follows.has(group.invitedBy) ? 'open' : 'request';
   }
